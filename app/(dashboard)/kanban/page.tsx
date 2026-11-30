@@ -4727,7 +4727,26 @@ export default function KanbanPage() {
         .join("\n\n")
 
       const etapaAtual = inferKanbanStage(atendimentoModalTicket, currentMeta)
-      const isEtapaAtiva = etapaAtual !== "FECHADO" && etapaAtual !== "PERDIDO" && etapaAtual !== "SEM INTERESSE"
+      const isSaindoDeSemInteresse = etapaAtual === "SEM INTERESSE"
+      const etapaDestino: KanbanStage = isSaindoDeSemInteresse ? "EM RETOMADA" : etapaAtual
+      const isEtapaAtiva = etapaDestino !== "FECHADO" && etapaDestino !== "PERDIDO"
+
+      const historicoAtual = Array.isArray(atendimentoModalTicket.historico_movimentacoes)
+        ? atendimentoModalTicket.historico_movimentacoes
+        : (Array.isArray(currentMeta.historico_kanban) ? currentMeta.historico_kanban : [])
+
+      const novoHistoricoMov = isSaindoDeSemInteresse
+        ? [
+            ...historicoAtual,
+            {
+              data: nowIso,
+              etapa_anterior: etapaAtual,
+              etapa_nova: "EM RETOMADA" as KanbanStage,
+              autor: perfil?.nome || "Usuário",
+              motivo: "Nova tentativa de contato registrada em Sem Interesse"
+            }
+          ]
+        : historicoAtual
 
       const updatedMeta: TicketMetadata = {
         ...currentMeta,
@@ -4736,20 +4755,34 @@ export default function KanbanPage() {
       }
 
       if (isEtapaAtiva) {
-        // Se a etapa for ativa (ex: "EM NEGOCIAÇÃO"), garantir que o prazo da próxima ação seja renovado conforme o SLA
+        // Se a etapa for ativa (ou estiver saindo de SEM INTERESSE para EM RETOMADA), garantir que o prazo da próxima ação seja renovado conforme o SLA
         const vencimentoTimestamp = currentMeta.vencimento_acao ? new Date(currentMeta.vencimento_acao).getTime() : 0
-        const isVencido = !currentMeta.vencimento_acao || vencimentoTimestamp <= Date.now()
+        const isVencido = isSaindoDeSemInteresse || !currentMeta.vencimento_acao || vencimentoTimestamp <= Date.now()
 
+        const acaoConfig = proximasAcoesConfig.find(a => a.ativo && (a.etapa_kanban === etapaDestino || (etapaDestino === "ENTRADA DO SITE" && a.etapa_kanban === "EM ABORDAGEM")))
         if (isVencido) {
-          const acaoConfig = proximasAcoesConfig.find(a => a.ativo && (a.etapa_kanban === etapaAtual || (etapaAtual === "ENTRADA DO SITE" && a.etapa_kanban === "EM ABORDAGEM")))
           const novoVencimento = acaoConfig 
             ? calcularVencimentoComSla(acaoConfig.sla_minutos, acaoConfig.apenas_dias_uteis).toISOString()
             : new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
           updatedMeta.vencimento_acao = novoVencimento
         }
 
+        if (isSaindoDeSemInteresse) {
+          const reguaEtapaRetomada: EtapaRegua =
+            currentMeta.regua_etapa && /^RT[1-6]$/.test(currentMeta.regua_etapa)
+              ? currentMeta.regua_etapa
+              : "RT1"
+          const rtNum = reguaEtapaRetomada.replace("RT", "")
+          updatedMeta.cadencia_tipo = currentMeta.cadencia_tipo || getCadenceType(atendimentoModalTicket, currentMeta)
+          updatedMeta.regua_etapa = reguaEtapaRetomada
+          updatedMeta.regua_pausada = false
+          updatedMeta.cliente_respondeu = false
+          updatedMeta.proxima_acao = acaoConfig?.titulo || `Executar Retomada ${rtNum} via WhatsApp`
+          updatedMeta.historico_kanban = novoHistoricoMov
+        }
+
         updatedMeta.alerta_atrasado = false
-        updatedMeta.kanban_stage = etapaAtual
+        updatedMeta.kanban_stage = etapaDestino
         delete (updatedMeta as any).agendamento_data
         delete (updatedMeta as any).agendamento_obs
         delete (updatedMeta as any).regua_proximo_vencimento
@@ -4762,13 +4795,18 @@ export default function KanbanPage() {
       const novaDesc = stringifyWithMetadata(observacoesAcumuladas, updatedMeta)
 
       if (atendimentoModalTicket.source_table === "kanban_fichas") {
+        const updatePayload: Record<string, any> = {
+          observacoes: observacoesAcumuladas,
+          metadata: metaParaSalvar,
+          updated_at: nowIso
+        }
+        if (isSaindoDeSemInteresse) {
+          updatePayload.etapa = "EM RETOMADA"
+          updatePayload.historico_movimentacoes = novoHistoricoMov
+        }
         await supabase
           .from("kanban_fichas")
-          .update({
-            observacoes: observacoesAcumuladas,
-            metadata: metaParaSalvar,
-            updated_at: nowIso
-          })
+          .update(updatePayload)
           .eq("id", atendimentoModalTicket.id)
       } else {
         await supabase
@@ -4778,27 +4816,54 @@ export default function KanbanPage() {
             updated_at: nowIso
           })
           .eq("id", atendimentoModalTicket.id)
+
+        if (isSaindoDeSemInteresse) {
+          const numId = parseInt(atendimentoModalTicket.id, 10)
+          if (!isNaN(numId)) {
+            await supabase.from("mensagens_chamado").insert({
+              chamado_id: numId,
+              user_id: user.id,
+              user_nome: perfil?.nome || "Colaborador",
+              user_role: perfil?.role || "Corretor",
+              user_avatar: perfil?.avatar_url || null,
+              content: `➡️ Etapa alterada automaticamente: [SEM INTERESSE] ➔ [EM RETOMADA] após novo registro de contato.`,
+              action: "etapa_kanban_change"
+            })
+          }
+        }
       }
 
       atendimentoModalTicket.descricao = novaDesc
+      if (isSaindoDeSemInteresse) {
+        atendimentoModalTicket.status = etapaDestino
+        atendimentoModalTicket.historico_movimentacoes = novoHistoricoMov
+        setOpcaoSelecionada("")
+      }
+
       setAtendimentoModalTicket(prev => prev ? {
         ...prev,
-        status: etapaAtual,
-        descricao: novaDesc
+        status: etapaDestino,
+        descricao: novaDesc,
+        historico_movimentacoes: isSaindoDeSemInteresse ? novoHistoricoMov : prev.historico_movimentacoes
       } : null)
 
       setTickets(prev => prev.map(t => {
         if (t.id === atendimentoModalTicket.id) {
           return {
             ...t,
-            status: etapaAtual,
-            descricao: novaDesc
+            status: etapaDestino,
+            descricao: novaDesc,
+            historico_movimentacoes: isSaindoDeSemInteresse ? novoHistoricoMov : t.historico_movimentacoes
           }
         }
         return t
       }))
 
-      toast.success("Observação registrada na ficha com sucesso!")
+      toast.success(
+        isSaindoDeSemInteresse
+          ? 'Observação registrada e cartão movido para "Em interação ou retomada" (Retomada)!'
+          : "Observação registrada na ficha com sucesso!"
+      )
       setAtendimentoMensagem("")
       fetchChamados(true)
     } catch (err) {
@@ -6377,6 +6442,9 @@ export default function KanbanPage() {
 
     leadsAtivos.forEach(ticket => {
       const meta = getTicketMeta(ticket)
+      const prop = propostasPorCpf[ticket.id] || ticket.proposta_info
+      const stage = inferKanbanStage(ticket, meta, prop)
+      const isSemInteresse = stage === "SEM INTERESSE" || ticket.status === "SEM INTERESSE"
       const isAcaoEspecial = Boolean(meta.acao_especial) || meta.acao_especial_status === "pendente"
 
       const dateStr = meta.vencimento_acao || meta.agendamento_data || meta.regua_proximo_vencimento
@@ -6399,7 +6467,7 @@ export default function KanbanPage() {
 
       if (isAcaoEspecial) {
         acaoEspecial.push(ticket)
-      } else if (isVencido) {
+      } else if (isVencido && !isSemInteresse) {
         let atrasoTexto = "Prazo expirado"
         if (vencimentoDate) {
           atrasoTexto = `${formatDistanceToNow(vencimentoDate, { locale: ptBR })} de atraso`
@@ -6409,7 +6477,7 @@ export default function KanbanPage() {
         vencidas.push({ ticket, atrasoTexto })
       } else if (isFuturo) {
         futuras.push(ticket)
-      } else {
+      } else if (!isSemInteresse) {
         // Faltam 15 minutos ou menos para o vencimento (ou sem data definida e não atrasado)
         agora.push(ticket)
       }
