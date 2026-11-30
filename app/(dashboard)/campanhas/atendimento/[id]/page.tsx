@@ -457,6 +457,7 @@ export default function CampanhaAtendimentoPage() {
         'governo_ro': 'base_consulta_governo_ro',
         'gov_ro': 'base_consulta_governo_ro',
         'prefeitura_ponta_grossa': 'base_consulta_prefeitura_ponta_grossa',
+        'prefeitura_foz_do_iguacu': 'base_consulta_prefeitura_foz_do_iguacu',
         'amazon_prev': 'base_consulta_amazon_prev',
         'amazonprev': 'base_consulta_amazon_prev',
       }
@@ -467,6 +468,8 @@ export default function CampanhaAtendimentoPage() {
         table = 'base_consulta_prefeitura_santo_andre'
       } else if (campaignName.includes("PONTA GROSSA")) {
         table = 'base_consulta_prefeitura_ponta_grossa'
+      } else if (campaignName.includes("FOZ DO IGUAÇU") || campaignName.includes("FOZ DO IGUACU")) {
+        table = 'base_consulta_prefeitura_foz_do_iguacu'
       } else if (campaignName.includes("CONTAGEM")) {
         table = 'base_consulta_prefeitura_contagem'
       } else if (campaignName.includes("NATAL")) {
@@ -808,6 +811,7 @@ export default function CampanhaAtendimentoPage() {
             'base_consulta_governo_ce': 'governo_ce_clientes',
             'base_consulta_governo_ro': 'governo_ro_clientes',
             'base_consulta_prefeitura_ponta_grossa': 'prefeitura_ponta_grossa_clientes',
+            'base_consulta_prefeitura_foz_do_iguacu': 'prefeitura_foz_do_iguacu_clientes',
             'base_consulta_amazon_prev': 'amazon_prev_clientes',
           }
 
@@ -885,6 +889,8 @@ export default function CampanhaAtendimentoPage() {
               { name: 'governo_ro_clientes', convenio: 'governo_ro' },
               { name: 'base_consulta_prefeitura_ponta_grossa', convenio: 'prefeitura_ponta_grossa' },
               { name: 'prefeitura_ponta_grossa_clientes', convenio: 'prefeitura_ponta_grossa' },
+              { name: 'base_consulta_prefeitura_foz_do_iguacu', convenio: 'prefeitura_foz_do_iguacu' },
+              { name: 'prefeitura_foz_do_iguacu_clientes', convenio: 'prefeitura_foz_do_iguacu' },
               { name: 'base_consulta_amazon_prev', convenio: 'amazon_prev' },
               { name: 'amazon_prev_clientes', convenio: 'amazon_prev' },
             ]
@@ -1469,17 +1475,19 @@ export default function CampanhaAtendimentoPage() {
           const isGovAm = table === 'base_consulta_governo_am';
           const isGovBa = table === 'base_consulta_governo_ba';
           const isPrefPontaGrossa = table === 'base_consulta_prefeitura_ponta_grossa';
+          const isPrefFozDoIguacu = table === 'base_consulta_prefeitura_foz_do_iguacu';
           const isAmazonPrev = table === 'base_consulta_amazon_prev';
 
           const mat = data.matricula || data.identificacao || data.numero_matricula || '---';
           const vinc = data.vinculo || data.situacao_funcional || '---';
           const m35 = data.margem_35 ?? data.margem_disponivel ?? data.margem_emprestimo_consignado ?? data.margem_emprestimo ?? data.margem_disponivel_emprestimo ?? data.margem;
-          const mLiq5 = data.liquida_5 ?? data.margem_cartao_consignado ?? data.margem_cartao;
+          const mLiq5 = data.liquida_5 ?? data.margem_cartao_consignado ?? data.margem_disponivel_cartao ?? data.margem_cartao;
           const mBenLiq5 = data.beneficio_liquida_5 ?? data.margem_cartao_beneficio;
 
           const fallbackUf =
             isAmazonPrev ? 'AM' :
             isPrefPontaGrossa ? 'PR' :
+            isPrefFozDoIguacu ? 'PR' :
             isGovRo ? 'RO' :
             isGovCe ? 'CE' :
             isGovAm ? 'AM' :
@@ -1499,6 +1507,7 @@ export default function CampanhaAtendimentoPage() {
           const fallbackInstNome =
             isAmazonPrev ? 'AMAZON PREV' :
             isPrefPontaGrossa ? 'PREFEITURA DE PONTA GROSSA' :
+            isPrefFozDoIguacu ? 'PREFEITURA DE FOZ DO IGUAÇU' :
             isSantoAndre ? 'PREFEITURA SANTO ANDRÉ' :
             isPrefContagem ? 'PREFEITURA CONTAGEM' :
             isPrefNatal ? 'PREFEITURA DE NATAL' :
@@ -1520,7 +1529,8 @@ export default function CampanhaAtendimentoPage() {
             numero_matricula: mat,
             situacao_funcional: vinc,
             salario: data.salario || 0,
-            orgao: data.orgao,
+            orgao: data.orgao || data.origem,
+            origem: data.origem,
             lotacao: data.lotacao,
             regime_juridico: data.regime_juridico,
             uf: data.uf || fallbackUf,
@@ -1529,8 +1539,10 @@ export default function CampanhaAtendimentoPage() {
             situacao: data.situacao,
             margem_total: data.margem_total,
             margem_disponivel: data.margem_disponivel ?? data.margem,
+            margem_total_cartao: data.margem_total_cartao,
+            margem_disponivel_cartao: data.margem_disponivel_cartao,
             margem_disponivel_emprestimo: data.margem_disponivel ?? data.margem_disponivel_emprestimo ?? data.margem_emprestimo_consignado ?? data.margem_emprestimo ?? data.margem,
-            margem_cartao_consignado: data.margem_cartao_consignado ?? data.margem_cartao,
+            margem_cartao_consignado: data.margem_cartao_consignado ?? data.margem_disponivel_cartao ?? data.margem_cartao,
             margem_cartao_beneficio: data.margem_cartao_beneficio,
             margem_bruta_cartao: data.margem_bruta_cartao,
             margem_liquida_cartao: data.margem_liquida_cartao,
@@ -2324,6 +2336,137 @@ export default function CampanhaAtendimentoPage() {
                                       <div className={cn("w-2 h-2 rounded-full", isDisponivel ? "bg-emerald-500" : "bg-red-500")}></div>
                                       <span className={cn("text-[10px] font-bold uppercase tracking-widest", isDisponivel ? "text-emerald-600" : "text-red-600")}>
                                         {isDisponivel ? "DISPONÍVEL" : "INDISPONÍVEL"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        </>
+                      ) : activeTable === 'base_consulta_prefeitura_foz_do_iguacu' ? (
+                        <>
+                          {/* Prefeitura de Foz do Iguaçu */}
+                          <div className="space-y-8 text-left">
+                            <div className="flex items-center gap-3">
+                              <div className="w-1 h-5 bg-teal-600 rounded-full"></div>
+                              <h3 className="text-[14px] font-bold text-slate-900 uppercase tracking-widest font-sans tracking-tight">
+                                INFORMAÇÕES DA MATRÍCULA (PREFEITURA DE FOZ DO IGUAÇU)
+                              </h3>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 text-left">
+                              <div className="space-y-1">
+                                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Matrícula</p>
+                                <p className="text-[12px] font-bold text-slate-900">{activeReg.matricula || activeReg.numero_matricula || "---"}</p>
+                              </div>
+                              <div className="space-y-1">
+                                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Órgão / Origem</p>
+                                <p className="text-[12px] font-bold text-slate-900 uppercase truncate">
+                                  {(activeReg as any).origem || activeReg.orgao || "PREFEITURA DE FOZ DO IGUAÇU"}
+                                </p>
+                              </div>
+                              <div className="space-y-1">
+                                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Vínculo</p>
+                                <p className="text-[12px] font-bold text-slate-900 uppercase truncate">
+                                  {activeReg.vinculo || activeReg.situacao_funcional || "NÃO INFORMADO"}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
+                            {/* Margem Total */}
+                            {(() => {
+                              const valTotal = Number((activeReg as any).margem_total) || 0;
+                              return (
+                                <div className="p-5 border border-slate-200 bg-slate-50/70 rounded-2xl space-y-3 text-left">
+                                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                                    MARGEM TOTAL
+                                  </p>
+                                  <div className="flex flex-col">
+                                    <p className="text-2xl font-black tracking-tighter leading-none mb-1 text-slate-900">
+                                      {formatCurrency(valTotal)}
+                                    </p>
+                                    <div className="flex items-center gap-2 mt-1">
+                                      <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                                        TOTAL CADASTRADO
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+
+                            {/* Margem Disponível */}
+                            {(() => {
+                              const valDisponivel = Number((activeReg as any).margem_disponivel) || Number(activeReg.margem_disponivel_emprestimo) || (activeInst?.margem_35 || 0);
+                              const isDisponivel = valDisponivel > 0;
+                              return (
+                                <div className={cn(
+                                  "p-5 border rounded-2xl space-y-3 text-left",
+                                  isDisponivel ? "bg-emerald-50/70 border-emerald-100" : "bg-red-50/75 border-red-100"
+                                )}>
+                                  <p className={cn("text-[10px] font-bold uppercase tracking-widest", isDisponivel ? "text-emerald-600" : "text-red-600")}>
+                                    MARGEM DISPONÍVEL
+                                  </p>
+                                  <div className="flex flex-col">
+                                    <p className={cn("text-2xl font-black tracking-tighter leading-none mb-1 text-emerald-700", !isDisponivel && "text-red-700")}>
+                                      {formatCurrency(valDisponivel)}
+                                    </p>
+                                    <div className="flex items-center gap-2 mt-1">
+                                      <div className={cn("w-2 h-2 rounded-full", isDisponivel ? "bg-emerald-500" : "bg-red-500")}></div>
+                                      <span className={cn("text-[10px] font-bold uppercase tracking-widest", isDisponivel ? "text-emerald-600" : "text-red-600")}>
+                                        {isDisponivel ? "DISPONÍVEL" : "INDISPONÍVEL"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+
+                            {/* Margem Total Cartão */}
+                            {(() => {
+                              const valTotalCartao = Number((activeReg as any).margem_total_cartao) || 0;
+                              return (
+                                <div className="p-5 border border-slate-200 bg-slate-50/70 rounded-2xl space-y-3 text-left">
+                                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                                    MARGEM TOTAL CARTÃO
+                                  </p>
+                                  <div className="flex flex-col">
+                                    <p className="text-2xl font-black tracking-tighter leading-none mb-1 text-slate-900">
+                                      {formatCurrency(valTotalCartao)}
+                                    </p>
+                                    <div className="flex items-center gap-2 mt-1">
+                                      <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                                        TOTAL CADASTRADO
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+
+                            {/* Margem Disponível Cartão */}
+                            {(() => {
+                              const valDispCartao = Number((activeReg as any).margem_disponivel_cartao) || Number(activeReg.margem_cartao_consignado) || (activeInst?.liquida_5 || 0);
+                              const isCardDisponivel = valDispCartao > 0;
+                              return (
+                                <div className={cn(
+                                  "p-5 border rounded-2xl space-y-3 text-left",
+                                  isCardDisponivel ? "bg-blue-50/70 border-blue-100" : "bg-red-50/75 border-red-100"
+                                )}>
+                                  <p className={cn("text-[10px] font-bold uppercase tracking-widest", isCardDisponivel ? "text-blue-600" : "text-red-600")}>
+                                    MARGEM DISPONÍVEL CARTÃO
+                                  </p>
+                                  <div className="flex flex-col">
+                                    <p className={cn("text-2xl font-black tracking-tighter leading-none mb-1 text-blue-700", !isCardDisponivel && "text-red-700")}>
+                                      {formatCurrency(valDispCartao)}
+                                    </p>
+                                    <div className="flex items-center gap-2 mt-1">
+                                      <div className={cn("w-2 h-2 rounded-full", isCardDisponivel ? "bg-blue-500" : "bg-red-500")}></div>
+                                      <span className={cn("text-[10px] font-bold uppercase tracking-widest", isCardDisponivel ? "text-blue-600" : "text-red-600")}>
+                                        {isCardDisponivel ? "DISPONÍVEL" : "INDISPONÍVEL"}
                                       </span>
                                     </div>
                                   </div>

@@ -175,6 +175,7 @@ function resolveCampaignTargetTable(campaignNameRaw: string, convenioRaw?: strin
     'governo_ro': 'base_consulta_governo_ro',
     'gov_ro': 'base_consulta_governo_ro',
     'prefeitura_ponta_grossa': 'base_consulta_prefeitura_ponta_grossa',
+    'prefeitura_foz_do_iguacu': 'base_consulta_prefeitura_foz_do_iguacu',
     'amazon_prev': 'base_consulta_amazon_prev',
     'amazonprev': 'base_consulta_amazon_prev',
   };
@@ -184,6 +185,7 @@ function resolveCampaignTargetTable(campaignNameRaw: string, convenioRaw?: strin
   }
   if (cNameUpper.includes('SANTO ANDRE') || cNameUpper.includes('SANTO ANDRÉ')) return 'base_consulta_prefeitura_santo_andre';
   if (cNameUpper.includes('PONTA GROSSA')) return 'base_consulta_prefeitura_ponta_grossa';
+  if (cNameUpper.includes('FOZ DO IGUAÇU') || cNameUpper.includes('FOZ DO IGUACU')) return 'base_consulta_prefeitura_foz_do_iguacu';
   if (cNameUpper.includes('CONTAGEM')) return 'base_consulta_prefeitura_contagem';
   if (cNameUpper.includes('NATAL')) return 'base_consulta_prefeitura_natal';
   if (cNameUpper.includes('PORTO VELHO')) return 'base_consulta_prefeitura_porto_velho';
@@ -253,6 +255,7 @@ async function fetchClientDetailsFromAllTables(cpfs: string[]): Promise<{ cpf: s
     'base_consulta_governo_ce',
     'base_consulta_governo_ro',
     'base_consulta_prefeitura_ponta_grossa',
+    'base_consulta_prefeitura_foz_do_iguacu',
     'base_consulta_amazon_prev'
   ];
 

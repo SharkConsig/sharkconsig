@@ -1743,6 +1743,7 @@ function formatConvenioOrigem(raw: string = ""): string {
   if (upper.includes("PREFEITURA_NATAL") || upper.includes("NATAL")) return "Prefeitura de Natal"
   if (upper.includes("PREFEITURA_PORTO_VELHO") || upper.includes("PORTO VELHO")) return "Prefeitura de Porto Velho"
   if (upper.includes("PREFEITURA_PONTA_GROSSA") || upper.includes("PONTA GROSSA")) return "Prefeitura Ponta Grossa"
+  if (upper.includes("PREFEITURA_FOZ_DO_IGUACU") || upper.includes("FOZ DO IGUAÇU") || upper.includes("FOZ DO IGUACU")) return "Prefeitura Foz do Iguaçu"
   if (upper.includes("INSS")) return "INSS"
   return raw
 }
@@ -2259,6 +2260,7 @@ export default function KanbanPage() {
             'base_consulta_governo_ce',
             'base_consulta_governo_ro',
             'base_consulta_prefeitura_ponta_grossa',
+            'base_consulta_prefeitura_foz_do_iguacu',
             'base_consulta_amazon_prev',
           ]
 
@@ -2783,6 +2785,7 @@ export default function KanbanPage() {
         { name: "prefeitura_natal_clientes", label: "Prefeitura de Natal" },
         { name: "prefeitura_porto_velho_clientes", label: "Prefeitura de Porto Velho" },
         { name: "prefeitura_ponta_grossa_clientes", label: "Prefeitura Ponta Grossa" },
+        { name: "prefeitura_foz_do_iguacu_clientes", label: "Prefeitura Foz do Iguaçu" },
         { name: "amazon_prev_clientes", label: "Amazon Prev" },
         { name: "inss_clientes", label: "INSS" }
       ]

@@ -162,7 +162,7 @@ interface ClientData {
   [key: string]: unknown;
 }
 
-type ConvenioType = 'siape' | 'governo_sp' | 'prefeitura_sp' | 'governo_pi' | 'governo_ma' | 'governo_rr' | 'governo_rj' | 'prefeitura_santo_andre' | 'prefeitura_contagem' | 'governo_mg' | 'prefeitura_natal' | 'prefeitura_porto_velho' | 'governo_ba' | 'governo_am' | 'governo_ce' | 'governo_ro' | 'prefeitura_ponta_grossa' | 'amazon_prev';
+type ConvenioType = 'siape' | 'governo_sp' | 'prefeitura_sp' | 'governo_pi' | 'governo_ma' | 'governo_rr' | 'governo_rj' | 'prefeitura_santo_andre' | 'prefeitura_contagem' | 'governo_mg' | 'prefeitura_natal' | 'prefeitura_porto_velho' | 'governo_ba' | 'governo_am' | 'governo_ce' | 'governo_ro' | 'prefeitura_ponta_grossa' | 'prefeitura_foz_do_iguacu' | 'amazon_prev';
 
 interface ConvenioProfile {
   type: ConvenioType;
@@ -604,6 +604,8 @@ export function ClientDetailsModal({
         { type: 'governo_ro', table: 'base_consulta_governo_ro' },
         { type: 'prefeitura_ponta_grossa', table: 'prefeitura_ponta_grossa_clientes' },
         { type: 'prefeitura_ponta_grossa', table: 'base_consulta_prefeitura_ponta_grossa' },
+        { type: 'prefeitura_foz_do_iguacu', table: 'prefeitura_foz_do_iguacu_clientes' },
+        { type: 'prefeitura_foz_do_iguacu', table: 'base_consulta_prefeitura_foz_do_iguacu' },
         { type: 'amazon_prev', table: 'amazon_prev_clientes' },
         { type: 'amazon_prev', table: 'base_consulta_amazon_prev' }
       ]
@@ -1541,6 +1543,97 @@ export function ClientDetailsModal({
         }
       }
 
+      // 17b. Try search in Prefeitura Foz do Iguaçu Clients
+      const { data: prefFozData } = matchedTypes.has('prefeitura_foz_do_iguacu')
+        ? await withRetry<ClientData | null>(async () => await supabase.from('prefeitura_foz_do_iguacu_clientes').select('*').eq('cpf', paddedCpf).maybeSingle())
+        : { data: null }
+      if (prefFozData) {
+        const { data: regData, error: regError } = await withRetry<Record<string, unknown>[] | null>(async () =>
+          await supabase.from('prefeitura_foz_do_iguacu_matriculas').select('*').eq('cliente_id', (prefFozData as ClientData).id)
+        )
+        if (regError) console.error("Erro ao buscar matrículas Prefeitura Foz do Iguaçu:", regError)
+        let mappedRegs = (regData || []).map((r: Record<string, unknown>) => ({
+          ...r,
+          id: r.id as string,
+          numero_matricula: (r.matricula as string) || '---',
+          matricula: (r.matricula as string) || '---',
+          orgao: (r.origem as string) || 'PREFEITURA DE FOZ DO IGUAÇU',
+          origem: (r.origem as string) || null,
+          vinculo: (r.vinculo as string) || null,
+          margem_total: r.margem_total || 0.00,
+          margem_disponivel: r.margem_disponivel || 0.00,
+          margem_total_cartao: r.margem_total_cartao || 0.00,
+          margem_disponivel_cartao: r.margem_disponivel_cartao || 0.00,
+          uf: 'PR',
+          instituidores: []
+        }))
+        if (mappedRegs.length === 0) {
+          const { data: baseFozData } = await withRetry<Record<string, unknown> | null>(async () =>
+            await supabase.from('base_consulta_prefeitura_foz_do_iguacu').select('*').eq('cpf', paddedCpf).maybeSingle()
+          )
+          if (baseFozData) {
+            mappedRegs = [{
+              id: (baseFozData.id as string) || (baseFozData.matricula as string) || '---',
+              numero_matricula: (baseFozData.matricula as string) || '---',
+              matricula: (baseFozData.matricula as string) || '---',
+              orgao: (baseFozData.origem as string) || 'PREFEITURA DE FOZ DO IGUAÇU',
+              origem: (baseFozData.origem as string) || null,
+              vinculo: (baseFozData.vinculo as string) || null,
+              margem_total: baseFozData.margem_total || 0.00,
+              margem_disponivel: baseFozData.margem_disponivel || 0.00,
+              margem_total_cartao: baseFozData.margem_total_cartao || 0.00,
+              margem_disponivel_cartao: baseFozData.margem_disponivel_cartao || 0.00,
+              uf: 'PR',
+              instituidores: []
+            }]
+          }
+        }
+        foundProfiles.push({
+          type: 'prefeitura_foz_do_iguacu',
+          client: {
+            ...(prefFozData as ClientData),
+            data_nascimento: (prefFozData as ClientData).data_nascimento ?? null,
+            telefone_1: (prefFozData as ClientData).telefone_1 ?? null,
+            telefone_2: (prefFozData as ClientData).telefone_2 ?? null,
+            telefone_3: (prefFozData as ClientData).telefone_3 ?? null,
+          } as ClientData,
+          registrations: mappedRegs as unknown as Registration[]
+        })
+      } else if (matchedTypes.has('prefeitura_foz_do_iguacu')) {
+        const { data: baseFozData } = await withRetry<Record<string, unknown> | null>(async () =>
+          await supabase.from('base_consulta_prefeitura_foz_do_iguacu').select('*').eq('cpf', paddedCpf).maybeSingle()
+        )
+        if (baseFozData) {
+          const mappedRegs = [{
+            id: (baseFozData.id as string) || (baseFozData.matricula as string) || '---',
+            numero_matricula: (baseFozData.matricula as string) || '---',
+            matricula: (baseFozData.matricula as string) || '---',
+            orgao: (baseFozData.origem as string) || 'PREFEITURA DE FOZ DO IGUAÇU',
+            origem: (baseFozData.origem as string) || null,
+            vinculo: (baseFozData.vinculo as string) || null,
+            margem_total: baseFozData.margem_total || 0.00,
+            margem_disponivel: baseFozData.margem_disponivel || 0.00,
+            margem_total_cartao: baseFozData.margem_total_cartao || 0.00,
+            margem_disponivel_cartao: baseFozData.margem_disponivel_cartao || 0.00,
+            uf: 'PR',
+            instituidores: []
+          }]
+          foundProfiles.push({
+            type: 'prefeitura_foz_do_iguacu',
+            client: {
+              ...baseFozData,
+              nome: (baseFozData.nome as string) || null,
+              cpf: baseFozData.cpf as string,
+              data_nascimento: null,
+              telefone_1: (baseFozData.telefone_1 as string) || null,
+              telefone_2: (baseFozData.telefone_2 as string) || null,
+              telefone_3: (baseFozData.telefone_3 as string) || null,
+            } as ClientData,
+            registrations: mappedRegs as unknown as Registration[]
+          })
+        }
+      }
+
       // 18. Try search in Amazon Prev Clients
       const { data: amazonData } = matchedTypes.has('amazon_prev')
         ? await withRetry<ClientData | null>(async () => await supabase.from('amazon_prev_clientes').select('*').eq('cpf', paddedCpf).maybeSingle())
@@ -1842,6 +1935,7 @@ export function ClientDetailsModal({
       case 'governo_ce': return 'GOVERNO CE'
       case 'governo_ro': return 'GOVERNO RO'
       case 'prefeitura_ponta_grossa': return 'PREFEITURA PONTA GROSSA'
+      case 'prefeitura_foz_do_iguacu': return 'PREFEITURA FOZ DO IGUAÇU'
       case 'amazon_prev': return 'AMAZON PREV'
       default: return 'FEDERAL'
     }
@@ -1883,7 +1977,7 @@ export function ClientDetailsModal({
         margemRccDisp = Number(l.md_cartao_beneficio ?? l.margem_cartao_beneficio ?? l.liquida_beneficio ?? 0) || 0;
       } else {
         margemEmpDisp = Number(anyReg.md_consignacoes ?? anyReg.margem_emprestimo ?? anyReg.margem_disponivel_emprestimo ?? anyReg.margem_liquida_emprestimo ?? anyReg.margem_disponivel ?? anyReg.margem_consignavel ?? anyReg.margem_35 ?? 0) || 0;
-        margemRmcDisp = Number(anyReg.md_cartao_credito ?? anyReg.cartao_credito ?? anyReg.margem_cartao_credito ?? anyReg.margem_cartao_consignado ?? anyReg.margem_cartao ?? anyReg.margem_rmc ?? anyReg.liquida_5 ?? 0) || 0;
+        margemRmcDisp = Number(anyReg.md_cartao_credito ?? anyReg.cartao_credito ?? anyReg.margem_cartao_credito ?? anyReg.margem_cartao_consignado ?? anyReg.margem_disponivel_cartao ?? anyReg.margem_cartao ?? anyReg.margem_rmc ?? anyReg.liquida_5 ?? 0) || 0;
         margemRccDisp = Number(anyReg.md_cartao_beneficio ?? anyReg.cartao_beneficio ?? anyReg.margem_beneficio ?? anyReg.margem_cartao_beneficio ?? anyReg.margem_rcc ?? anyReg.beneficio_liquida_5 ?? 0) || 0;
       }
     }
@@ -1892,7 +1986,7 @@ export function ClientDetailsModal({
       margemEmpDisp = Number(anyReg.md_consignacoes ?? anyReg.margem_emprestimo ?? anyReg.margem_disponivel_emprestimo ?? anyReg.margem_liquida_emprestimo ?? anyReg.margem_disponivel ?? anyReg.margem_consignavel ?? anyReg.margem_35 ?? (client as any)?.margem_consignavel ?? 0) || 0;
     }
     if (margemRmcDisp === 0) {
-      margemRmcDisp = Number(anyReg.md_cartao_credito ?? anyReg.cartao_credito ?? anyReg.margem_cartao_credito ?? anyReg.margem_cartao_consignado ?? anyReg.margem_cartao ?? anyReg.margem_rmc ?? anyReg.liquida_5 ?? 0) || 0;
+      margemRmcDisp = Number(anyReg.md_cartao_credito ?? anyReg.cartao_credito ?? anyReg.margem_cartao_credito ?? anyReg.margem_cartao_consignado ?? anyReg.margem_disponivel_cartao ?? anyReg.margem_cartao ?? anyReg.margem_rmc ?? anyReg.liquida_5 ?? 0) || 0;
     }
     if (margemRccDisp === 0) {
       margemRccDisp = Number(anyReg.md_cartao_beneficio ?? anyReg.cartao_beneficio ?? anyReg.margem_beneficio ?? anyReg.margem_cartao_beneficio ?? anyReg.margem_rcc ?? anyReg.beneficio_liquida_5 ?? 0) || 0;
@@ -1995,6 +2089,7 @@ export function ClientDetailsModal({
       case "governo_ce": return "Governo do Ceará";
       case "governo_ro": return "Governo de Rondônia";
       case "prefeitura_ponta_grossa": return "Prefeitura de Ponta Grossa";
+      case "prefeitura_foz_do_iguacu": return "Prefeitura de Foz do Iguaçu";
       case "amazon_prev": return "Amazon Prev";
       default: return String(type || "CONVÊNIO").toUpperCase();
     }
@@ -2157,6 +2252,7 @@ export function ClientDetailsModal({
                           p.type === 'governo_ce' ? 'GOVERNO CEARÁ' :
                           p.type === 'governo_ro' ? 'GOVERNO RONDÔNIA' :
                           p.type === 'prefeitura_ponta_grossa' ? 'PREFEITURA PONTA GROSSA' :
+                          p.type === 'prefeitura_foz_do_iguacu' ? 'PREFEITURA FOZ DO IGUAÇU' :
                           p.type === 'amazon_prev' ? 'AMAZON PREV' : String(p.type).toUpperCase();
 
                         return (
@@ -2767,6 +2863,147 @@ export function ClientDetailsModal({
                                     </div>
                                   </div>
                                 </div>
+                              ) : clientType === 'prefeitura_foz_do_iguacu' ? (
+                                <div className="space-y-10 sm:space-y-12">
+                                  {/* Informações da Matrícula (PREFEITURA DE FOZ DO IGUAÇU) */}
+                                  <div className="space-y-8 sm:space-y-10">
+                                    <div className="flex items-center gap-3">
+                                      <div className="w-1 h-5 bg-teal-600 rounded-full"></div>
+                                      <h3 className="text-[14px] font-bold text-slate-900 uppercase tracking-widest">
+                                        Informações da Matrícula (PREFEITURA DE FOZ DO IGUAÇU)
+                                      </h3>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-y-8 sm:gap-y-10 gap-x-6 sm:gap-x-12">
+                                      <div className="space-y-1.5">
+                                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Matrícula</p>
+                                        <p className="text-[13px] font-bold text-slate-900">{activeReg.matricula || activeReg.numero_matricula || "NÃO INFORMADA"}</p>
+                                      </div>
+                                      <div className="space-y-1.5">
+                                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Órgão / Origem</p>
+                                        <p className="text-[13px] font-bold text-slate-900 uppercase">{((activeReg as any).origem as string) || (activeReg as any).orgao || "PREFEITURA DE FOZ DO IGUAÇU"}</p>
+                                      </div>
+                                      <div className="space-y-1.5">
+                                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Vínculo</p>
+                                        <p className="text-[13px] font-bold text-slate-900 uppercase">{((activeReg as any).vinculo as string) || "NÃO INFORMADO"}</p>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {/* Margens Disponíveis */}
+                                  <div className="space-y-8 sm:space-y-10">
+                                    <div className="flex items-center gap-3">
+                                      <div className="w-1 h-5 bg-teal-600 rounded-full"></div>
+                                      <h3 className="text-[14px] font-bold text-slate-900 uppercase tracking-widest">Margens Disponíveis</h3>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                                      {/* Margem Total */}
+                                      {(() => {
+                                        const val = Number((activeReg as any).margem_total) || 0;
+                                        return (
+                                          <div className="p-3.5 border rounded-xl space-y-0.5 flex flex-col justify-between min-h-[82px] bg-slate-50 border-slate-200">
+                                            <div>
+                                              <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
+                                                Margem Total
+                                              </p>
+                                              <p className="text-lg font-black text-slate-900 tracking-tight leading-none mt-1">
+                                                {formatCurrency(val)}
+                                              </p>
+                                            </div>
+                                          </div>
+                                        );
+                                      })()}
+
+                                      {/* Margem Disponível */}
+                                      {(() => {
+                                        const val = Number((activeReg as any).margem_disponivel) || 0;
+                                        const isPositive = val > 0;
+                                        return (
+                                          <div className={cn(
+                                            "p-3.5 border rounded-xl space-y-0.5 flex flex-col justify-between min-h-[82px] transition-colors duration-200",
+                                            isPositive ? "bg-emerald-100/50 border-emerald-200" : "bg-red-100/50 border-red-200"
+                                          )}>
+                                            <div>
+                                              <p className={cn(
+                                                "text-[9px] font-bold uppercase tracking-widest",
+                                                isPositive ? "text-emerald-700/60" : "text-red-700/60"
+                                              )}>
+                                                Margem Disponível
+                                              </p>
+                                              <p className={cn(
+                                                "text-lg font-black tracking-tight leading-none mt-1",
+                                                isPositive ? "text-emerald-950" : "text-red-950"
+                                              )}>
+                                                {formatCurrency(val)}
+                                              </p>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 mt-2">
+                                              <div className={cn("w-1.5 h-1.5 rounded-full", isPositive ? "bg-emerald-500" : "bg-red-500")}></div>
+                                              <span className={cn(
+                                                "text-[9px] font-bold uppercase tracking-widest",
+                                                isPositive ? "text-emerald-600" : "text-red-600"
+                                              )}>
+                                                {isPositive ? "DISPONÍVEL" : "INDISPONÍVEL"}
+                                              </span>
+                                            </div>
+                                          </div>
+                                        );
+                                      })()}
+
+                                      {/* Margem Total Cartão */}
+                                      {(() => {
+                                        const val = Number((activeReg as any).margem_total_cartao) || 0;
+                                        return (
+                                          <div className="p-3.5 border rounded-xl space-y-0.5 flex flex-col justify-between min-h-[82px] bg-slate-50 border-slate-200">
+                                            <div>
+                                              <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
+                                                Margem Total Cartão
+                                              </p>
+                                              <p className="text-lg font-black text-slate-900 tracking-tight leading-none mt-1">
+                                                {formatCurrency(val)}
+                                              </p>
+                                            </div>
+                                          </div>
+                                        );
+                                      })()}
+
+                                      {/* Margem Disponível Cartão */}
+                                      {(() => {
+                                        const val = Number((activeReg as any).margem_disponivel_cartao) || 0;
+                                        const isPositive = val > 0;
+                                        return (
+                                          <div className={cn(
+                                            "p-3.5 border rounded-xl space-y-0.5 flex flex-col justify-between min-h-[82px] transition-colors duration-200",
+                                            isPositive ? "bg-blue-100/50 border-blue-200" : "bg-red-100/50 border-red-200"
+                                          )}>
+                                            <div>
+                                              <p className={cn(
+                                                "text-[9px] font-bold uppercase tracking-widest",
+                                                isPositive ? "text-blue-700/60" : "text-red-700/60"
+                                              )}>
+                                                Margem Disponível Cartão
+                                              </p>
+                                              <p className={cn(
+                                                "text-lg font-black tracking-tight leading-none mt-1",
+                                                isPositive ? "text-blue-950" : "text-red-950"
+                                              )}>
+                                                {formatCurrency(val)}
+                                              </p>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 mt-2">
+                                              <div className={cn("w-1.5 h-1.5 rounded-full", isPositive ? "bg-blue-500" : "bg-red-500")}></div>
+                                              <span className={cn(
+                                                "text-[9px] font-bold uppercase tracking-widest",
+                                                isPositive ? "text-blue-600" : "text-red-600"
+                                              )}>
+                                                {isPositive ? "DISPONÍVEL" : "INDISPONÍVEL"}
+                                              </span>
+                                            </div>
+                                          </div>
+                                        );
+                                      })()}
+                                    </div>
+                                  </div>
+                                </div>
                               ) : (
                                 <>
                                   {/* Informações da Matrícula */}
@@ -3195,6 +3432,7 @@ export function ClientDetailsModal({
                                 clientType === 'governo_ce' ? 'Governo Ceará' :
                                 clientType === 'governo_ro' ? 'Governo Rondônia' :
                                 clientType === 'prefeitura_ponta_grossa' ? 'Prefeitura Ponta Grossa' :
+                                clientType === 'prefeitura_foz_do_iguacu' ? 'Prefeitura Foz do Iguaçu' :
                                 clientType === 'amazon_prev' ? 'Amazon Prev' : (clientType ? String(clientType).toUpperCase() : undefined);
 
                               await onSelectTabulacao("CLIENTE CHAMADO", {
@@ -3260,6 +3498,7 @@ export function ClientDetailsModal({
                                   clientType === 'governo_ce' ? 'Governo Ceará' :
                                   clientType === 'governo_ro' ? 'Governo Rondônia' :
                                   clientType === 'prefeitura_ponta_grossa' ? 'Prefeitura Ponta Grossa' :
+                                  clientType === 'prefeitura_foz_do_iguacu' ? 'Prefeitura Foz do Iguaçu' :
                                   clientType === 'amazon_prev' ? 'Amazon Prev' : (clientType ? String(clientType).toUpperCase() : undefined);
 
                                 await onSelectTabulacao(status, {

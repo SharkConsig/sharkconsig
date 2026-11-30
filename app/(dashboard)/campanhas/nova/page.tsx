@@ -97,6 +97,7 @@ const TABLE_MAP: Record<string, string> = {
   'governo_ro': 'base_consulta_governo_ro',
   'governo_mg': 'base_consulta_governo_mg',
   'prefeitura_ponta_grossa': 'base_consulta_prefeitura_ponta_grossa',
+  'prefeitura_foz_do_iguacu': 'base_consulta_prefeitura_foz_do_iguacu',
   'amazon_prev': 'base_consulta_amazon_prev',
 };
 
@@ -162,6 +163,9 @@ const TABLE_COLUMNS: Record<string, string[]> = {
   'base_consulta_prefeitura_ponta_grossa': [
     'cpf', 'nome', 'idade', 'matricula', 'origem', 'situacao', 'vinculo', 'margem_total', 'margem_disponivel', 'telefone_1', 'telefone_2', 'telefone_3'
   ],
+  'base_consulta_prefeitura_foz_do_iguacu': [
+    'cpf', 'nome', 'matricula', 'origem', 'vinculo', 'margem_total', 'margem_disponivel', 'margem_total_cartao', 'margem_disponivel_cartao', 'telefone_1', 'telefone_2', 'telefone_3'
+  ],
   'base_consulta_amazon_prev': [
     'cpf', 'nome', 'data_nascimento', 'matricula', 'orgao', 'lotacao', 'situacao_funcional', 'salario', 'margem', 'telefone_1', 'telefone_2'
   ]
@@ -177,6 +181,7 @@ const CONVENIOS = [
   { id: 'governo_rr', label: 'GOVERNO RORAIMA' },
   { id: 'prefeitura_santo_andre', label: 'PREFEITURA SANTO ANDRÉ' },
   { id: 'prefeitura_ponta_grossa', label: 'PREFEITURA DE PONTA GROSSA' },
+  { id: 'prefeitura_foz_do_iguacu', label: 'PREFEITURA DE FOZ DO IGUAÇU' },
   { id: 'amazon_prev', label: 'AMAZON PREV' },
   { id: 'prefeitura_natal', label: 'PREFEITURA DE NATAL' },
   { id: 'prefeitura_porto_velho', label: 'PREFEITURA PORTO VELHO' },
@@ -320,6 +325,21 @@ export default function NewCampaignPage() {
         situacoes = Array.from(new Set(situacoesData?.map(i => i.situacao).filter(Boolean) || [])).sort() as string[];
         regimes = [];
         ufs = [];
+      } else if (activeConvenio === 'prefeitura_foz_do_iguacu') {
+        const { data: origensData } = await supabase
+          .from(tableName)
+          .select('origem')
+          .limit(1000);
+
+        const { data: vinculosData } = await supabase
+          .from(tableName)
+          .select('vinculo')
+          .limit(1000);
+
+        orgaos = Array.from(new Set(origensData?.map(i => i.origem).filter(Boolean) || [])).sort() as string[];
+        situacoes = Array.from(new Set(vinculosData?.map(i => i.vinculo).filter(Boolean) || [])).sort() as string[];
+        regimes = [];
+        ufs = [];
       } else if (activeConvenio === 'amazon_prev') {
         const { data: orgaosData } = await supabase
           .from(tableName)
@@ -443,6 +463,20 @@ export default function NewCampaignPage() {
         saldo: 0,
         loans: 0,
         cards: 0,
+      };
+    }
+
+    if (activeConvenio === 'prefeitura_foz_do_iguacu') {
+      return {
+        idade: 0,
+        orgao: 1,
+        situacao: 2,
+        regime: 0,
+        uf: 0,
+        margem: 3,
+        saldo: 0,
+        loans: 0,
+        cards: 4,
       };
     }
 
@@ -818,6 +852,10 @@ export default function NewCampaignPage() {
           q = q.not('margem_liquida_cartao', 'is', null);
           if (cMMin !== null) q = q.gte('margem_liquida_cartao', cMMin);
           if (cMMax !== null) q = q.lte('margem_liquida_cartao', cMMax);
+        } else if (cols.includes('margem_disponivel_cartao')) {
+          q = q.not('margem_disponivel_cartao', 'is', null);
+          if (cMMin !== null) q = q.gte('margem_disponivel_cartao', cMMin);
+          if (cMMax !== null) q = q.lte('margem_disponivel_cartao', cMMax);
         }
       }
       const cBMin = parseSafeNumber(f.cardBeneficioMin);
@@ -1186,6 +1224,7 @@ export default function NewCampaignPage() {
           <p className="text-[13px] font-medium text-slate-400 px-1">Defina os filtros para segmentar seu público-alvo.</p>
           
           {/* 1. IDADE */}
+          {activeConvenio !== 'prefeitura_foz_do_iguacu' && (
           <Card className={cn(
             "card-shadow transition-all duration-300",
             (filters.idadeMin || filters.idadeMax) ? "ring-1 ring-blue-500/20 bg-blue-50/5" : ""
@@ -1242,12 +1281,13 @@ export default function NewCampaignPage() {
               </div>
             </CardContent>
           </Card>
+          )}
 
           {filterSections.map((section) => {
             if (activeConvenio === 'governo_rr') return null;
             if (activeConvenio === 'governo_pi') return null;
             if (activeConvenio === 'prefeitura_santo_andre') return null;
-            if ((activeConvenio === 'prefeitura_natal' || activeConvenio === 'prefeitura_porto_velho' || activeConvenio === 'prefeitura_ponta_grossa' || activeConvenio === 'amazon_prev') && (section.id === "3" || section.id === "4")) return null;
+            if ((activeConvenio === 'prefeitura_natal' || activeConvenio === 'prefeitura_porto_velho' || activeConvenio === 'prefeitura_ponta_grossa' || activeConvenio === 'prefeitura_foz_do_iguacu' || activeConvenio === 'amazon_prev') && (section.id === "3" || section.id === "4")) return null;
             if (section.id === "4" && (activeConvenio === 'governo_sp' || activeConvenio === 'prefeitura_sp')) return null;
             if (section.id === "3" && (activeConvenio === 'governo_sp' || activeConvenio === 'prefeitura_sp')) return null;
             if (activeConvenio === 'governo_ma' && (section.id === "3" || section.id === "4")) return null;
@@ -1257,9 +1297,9 @@ export default function NewCampaignPage() {
             const cardNumbers = getCardNumbers();
             let sectionTitle = "";
             if (section.id === "1") {
-              sectionTitle = `${cardNumbers['orgao']}. ${(activeConvenio === 'prefeitura_ponta_grossa') ? 'ORIGEM' : 'ÓRGÃO'}`;
+              sectionTitle = `${cardNumbers['orgao']}. ${(activeConvenio === 'prefeitura_ponta_grossa' || activeConvenio === 'prefeitura_foz_do_iguacu') ? 'ORIGEM' : 'ÓRGÃO'}`;
             } else if (section.id === "2") {
-              sectionTitle = `${cardNumbers['situacao']}. ${(activeConvenio === 'governo_pi' || activeConvenio === 'prefeitura_natal' || activeConvenio === 'prefeitura_porto_velho') ? 'VÍNCULO' : (activeConvenio === 'prefeitura_ponta_grossa') ? 'SITUAÇÃO' : 'SITUAÇÃO FUNCIONAL'}`;
+              sectionTitle = `${cardNumbers['situacao']}. ${(activeConvenio === 'governo_pi' || activeConvenio === 'prefeitura_natal' || activeConvenio === 'prefeitura_porto_velho' || activeConvenio === 'prefeitura_foz_do_iguacu') ? 'VÍNCULO' : (activeConvenio === 'prefeitura_ponta_grossa') ? 'SITUAÇÃO' : 'SITUAÇÃO FUNCIONAL'}`;
             } else if (section.id === "3") {
               sectionTitle = `${cardNumbers['regime']}. REGIME JURÍDICO`;
             } else if (section.id === "4") {
@@ -1385,7 +1425,7 @@ export default function NewCampaignPage() {
                       "text-[10.5px] font-bold uppercase tracking-widest transition-colors",
                       (filters.margemMin || filters.margemMax) ? "text-blue-600" : "text-slate-400"
                     )}>
-                      {activeConvenio === 'governo_pi' || activeConvenio === 'prefeitura_natal' || activeConvenio === 'prefeitura_ponta_grossa'
+                      {activeConvenio === 'governo_pi' || activeConvenio === 'prefeitura_natal' || activeConvenio === 'prefeitura_ponta_grossa' || activeConvenio === 'prefeitura_foz_do_iguacu'
                         ? `${getCardNumbers()['margem']}. MARGEM DISPONÍVEL` 
                         : activeConvenio === 'prefeitura_sp'
                           ? `${getCardNumbers()['margem']}. LÍQUIDA CONSIGNADO`
@@ -1436,7 +1476,7 @@ export default function NewCampaignPage() {
             </Card>
           )}
 
-          {activeConvenio !== 'governo_pi' && activeConvenio !== 'prefeitura_santo_andre' && activeConvenio !== 'governo_sp' && activeConvenio !== 'prefeitura_sp' && activeConvenio !== 'governo_ma' && activeConvenio !== 'governo_rr' && activeConvenio !== 'prefeitura_ponta_grossa' && activeConvenio !== 'amazon_prev' && (
+          {activeConvenio !== 'governo_pi' && activeConvenio !== 'prefeitura_santo_andre' && activeConvenio !== 'governo_sp' && activeConvenio !== 'prefeitura_sp' && activeConvenio !== 'governo_ma' && activeConvenio !== 'governo_rr' && activeConvenio !== 'prefeitura_ponta_grossa' && activeConvenio !== 'prefeitura_foz_do_iguacu' && activeConvenio !== 'amazon_prev' && (
             /* 7. SALDO 70% */
             <Card className={cn(
               "card-shadow transition-all duration-300",
@@ -1617,7 +1657,7 @@ export default function NewCampaignPage() {
           )}
 
           {/* 9. CARTÕES */}
-          {activeConvenio !== 'governo_pi' && activeConvenio !== 'prefeitura_santo_andre' && activeConvenio !== 'governo_ma' && activeConvenio !== 'governo_rr' && activeConvenio !== 'prefeitura_natal' && activeConvenio !== 'prefeitura_porto_velho' && activeConvenio !== 'prefeitura_ponta_grossa' && activeConvenio !== 'amazon_prev' ? (
+          {activeConvenio !== 'governo_pi' && activeConvenio !== 'prefeitura_santo_andre' && activeConvenio !== 'governo_ma' && activeConvenio !== 'governo_rr' && activeConvenio !== 'prefeitura_natal' && activeConvenio !== 'prefeitura_porto_velho' && activeConvenio !== 'prefeitura_ponta_grossa' && activeConvenio !== 'prefeitura_foz_do_iguacu' && activeConvenio !== 'amazon_prev' ? (
             <Card className={cn(
               "card-shadow transition-all duration-300",
               (filters.cardMargemMin || filters.cardBeneficioMin || filters.cardBeneficioMax || filters.cardTypes.length > 0 || filters.cardBanks.length > 0) ? "ring-1 ring-blue-500/20 bg-blue-50/5" : ""
@@ -1956,8 +1996,8 @@ export default function NewCampaignPage() {
                 </div>
               </CardContent>
             </Card>
-          ) : (activeConvenio === 'governo_pi' || activeConvenio === 'prefeitura_santo_andre' || activeConvenio === 'governo_ma' || activeConvenio === 'prefeitura_natal' || activeConvenio === 'prefeitura_porto_velho') ? (
-            /* MARGEM DOS CARTÕES (For Governo Piauí, Prefeitura Santo André, and Governo Maranhão) */
+          ) : (activeConvenio === 'governo_pi' || activeConvenio === 'prefeitura_santo_andre' || activeConvenio === 'governo_ma' || activeConvenio === 'prefeitura_natal' || activeConvenio === 'prefeitura_porto_velho' || activeConvenio === 'prefeitura_foz_do_iguacu') ? (
+            /* MARGEM DOS CARTÕES (For Governo Piauí, Prefeitura Santo André, Governo Maranhão e Foz do Iguaçu) */
             <Card className={cn(
               "card-shadow transition-all duration-300",
               (filters.cardMargemMin || filters.cardMargemMax || filters.cardBeneficioMin) ? "ring-1 ring-blue-500/20 bg-blue-50/5" : ""
@@ -1977,7 +2017,7 @@ export default function NewCampaignPage() {
                     <h3 className={cn(
                       "text-[10.5px] font-bold uppercase tracking-widest transition-colors",
                       (filters.cardMargemMin || filters.cardMargemMax || filters.cardBeneficioMin) ? "text-blue-600" : "text-slate-400"
-                    )}>{getCardNumbers()['cards']}. MARGEM DOS CARTÕES</h3>
+                    )}>{getCardNumbers()['cards']}. {activeConvenio === 'prefeitura_foz_do_iguacu' ? 'MARGEM DISPONÍVEL CARTÃO' : 'MARGEM DOS CARTÕES'}</h3>
                   </div>
                   <button 
                     onClick={() => setFilters(prev => ({ ...prev, cardMargemMin: "", cardMargemMax: "", cardBeneficioMin: "" }))}
@@ -1988,11 +2028,11 @@ export default function NewCampaignPage() {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {activeConvenio === 'prefeitura_santo_andre' ? (
+                  {(activeConvenio === 'prefeitura_santo_andre' || activeConvenio === 'prefeitura_foz_do_iguacu') ? (
                     <>
                       <div className="space-y-2">
                         <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest ml-1">
-                          MARGEM LÍQUIDA CARTÃO (MÍNIMA)
+                          {activeConvenio === 'prefeitura_foz_do_iguacu' ? 'MARGEM DISPONÍVEL CARTÃO (MÍNIMA)' : 'MARGEM LÍQUIDA CARTÃO (MÍNIMA)'}
                         </label>
                         <div className="relative">
                           <span className="absolute left-4 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">R$</span>
@@ -2007,7 +2047,7 @@ export default function NewCampaignPage() {
                       </div>
                       <div className="space-y-2">
                         <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest ml-1">
-                          MARGEM LÍQUIDA CARTÃO (MÁXIMA)
+                          {activeConvenio === 'prefeitura_foz_do_iguacu' ? 'MARGEM DISPONÍVEL CARTÃO (MÁXIMA)' : 'MARGEM LÍQUIDA CARTÃO (MÁXIMA)'}
                         </label>
                         <div className="relative">
                           <span className="absolute left-4 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">R$</span>

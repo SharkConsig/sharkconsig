@@ -99,6 +99,10 @@ export function NewTicketForm({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isPontaGrossa = (getParam("convenio") || "").toUpperCase().includes("PONTA GROSSA");
+  const isFozDoIguacu = (() => {
+    const c = (getParam("convenio") || "").toUpperCase();
+    return c.includes("FOZ DO IGUAÇU") || c.includes("FOZ DO IGUACU");
+  })();
   const pontaGrossaMargemDisp = isPontaGrossa 
     ? (getParam("liquida5") || getParam("margem_disponivel") || getParam("margem") || "")
     : "";
@@ -106,7 +110,7 @@ export function NewTicketForm({
   const [originalMargins] = useState({
     margem: isPontaGrossa ? "" : (getParam("margem") || ""),
     liquida5: isPontaGrossa ? pontaGrossaMargemDisp : (getParam("liquida5") || ""),
-    beneficio5: getParam("beneficio5") || ""
+    beneficio5: isFozDoIguacu ? "" : (getParam("beneficio5") || "")
   })
 
   const [coefficients, setCoefficients] = useState<{ margem: string; liquida5: string; beneficio5: string }>({
@@ -520,6 +524,12 @@ export function NewTicketForm({
       if (field === 'margem') return "MARGEM EMPRÉSTIMO";
       if (field === 'liquida5') return "MARGEM CARTÃO";
       if (field === 'beneficio5') return "Margem 5%";
+    }
+
+    if (conv?.includes("FOZ DO IGUAÇU") || conv?.includes("FOZ DO IGUACU")) {
+      if (field === 'margem') return "MARGEM DISPONÍVEL EMPRÉSTIMO";
+      if (field === 'liquida5') return "MARGEM DISPONÍVEL CARTÃO";
+      if (field === 'beneficio5') return "";
     }
 
     if (field === 'margem') return "Margem 35%";

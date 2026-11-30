@@ -777,6 +777,7 @@ export function NewProposalForm({
         else if (conv.includes('GOVERNO MA') || conv.includes('MARANHÃO')) targetTable = 'base_consulta_governo_ma'
         else if (conv.includes('GOVERNO RR') || conv.includes('RORAIMA')) targetTable = 'base_consulta_governo_rr'
         else if (conv.includes('GOVERNO BA') || conv.includes('BAHIA')) targetTable = 'base_consulta_governo_ba'
+        else if (conv.includes('FOZ DO IGUAÇU') || conv.includes('FOZ DO IGUACU')) targetTable = 'base_consulta_prefeitura_foz_do_iguacu'
 
         let data = null
         let error = null
@@ -800,7 +801,8 @@ export function NewProposalForm({
             'base_consulta_governo_pi',
             'base_consulta_governo_ma',
             'base_consulta_governo_rr',
-            'base_consulta_governo_ba'
+            'base_consulta_governo_ba',
+            'base_consulta_prefeitura_foz_do_iguacu'
           ];
           
           const results = await Promise.all(

@@ -2332,6 +2332,7 @@ export default function DashboardPage() {
           else if (convention.includes('MINAS GERAIS') || convention.includes('MG')) convCategory = 'GOVERNO MINAS GERAIS'
           else if (convention.includes('MATO GROSSO DO SUL') || convention.includes('MS')) convCategory = 'GOVERNO MATO GROSSO DO SUL'
           else if (convention.includes('PONTA GROSSA')) convCategory = 'PREFEITURA PONTA GROSSA'
+          else if (convention.includes('FOZ DO IGUAÇU') || convention.includes('FOZ DO IGUACU')) convCategory = 'PREFEITURA FOZ DO IGUAÇU'
           
           if (!acc.byConvenio[convCategory]) {
             acc.byConvenio[convCategory] = { count: 0, totalValue: 0, approved: 0 }
@@ -2447,6 +2448,7 @@ export default function DashboardPage() {
           'GOVERNO MINAS GERAIS',
           'GOVERNO MATO GROSSO DO SUL',
           'PREFEITURA PONTA GROSSA',
+          'PREFEITURA FOZ DO IGUAÇU',
           'OUTROS'
         ]
         const byConvenio = convenioOrder
