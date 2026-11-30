@@ -4673,6 +4673,31 @@ export default function ImportBatchPage() {
                   <p className="text-[8.5px] font-bold text-slate-400 uppercase tracking-widest">Apenas arquivos .csv são suportados</p>
                 </div>
               </div>
+
+              <div className="max-w-md mx-auto w-full space-y-3 pt-2">
+                {importError && (
+                  <div className="p-3 bg-red-50 border border-red-100 rounded-lg flex items-start gap-2 animate-in fade-in slide-in-from-top-1">
+                    <AlertCircle className="w-4 h-4 text-red-500 mt-0.5 flex-shrink-0" />
+                    <p className="text-[10px] font-bold text-red-600 uppercase tracking-tight leading-tight">
+                      {importError}
+                    </p>
+                  </div>
+                )}
+
+                <Button 
+                  onClick={handleStartImport}
+                  disabled={!selectedFile || isImporting}
+                  className="w-full h-12 bg-primary text-white text-[12px] font-bold uppercase tracking-widest shadow-lg shadow-slate-200 disabled:opacity-50"
+                >
+                  {isImporting ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4 mr-2" />
+                  )}
+                  {isImporting ? "Importando..." : "Iniciar Importação"}
+                </Button>
+                <p className="text-[8.5px] font-bold text-slate-400 text-center uppercase tracking-widest">Processamento em segundo plano</p>
+              </div>
             </CardContent>
           </Card>
 
@@ -4758,29 +4783,6 @@ export default function ImportBatchPage() {
                     </div>
                   );
                 })()}
-
-                {importError && (
-                  <div className="p-3 bg-red-50 border border-red-100 rounded-lg flex items-start gap-2 animate-in fade-in slide-in-from-top-1">
-                    <AlertCircle className="w-4 h-4 text-red-500 mt-0.5 flex-shrink-0" />
-                    <p className="text-[10px] font-bold text-red-600 uppercase tracking-tight leading-tight">
-                      {importError}
-                    </p>
-                  </div>
-                )}
-
-                <Button 
-                  onClick={handleStartImport}
-                  disabled={!selectedFile || isImporting}
-                  className="w-full h-12 bg-primary text-white text-[12px] font-bold uppercase tracking-widest shadow-lg shadow-slate-200 disabled:opacity-50"
-                >
-                  {isImporting ? (
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  ) : (
-                    <Upload className="w-4 h-4 mr-2" />
-                  )}
-                  {isImporting ? "Importando..." : "Iniciar Importação"}
-                </Button>
-                <p className="text-[8.5px] font-bold text-slate-400 text-center uppercase tracking-widest">Processamento em segundo plano</p>
               </CardContent>
             </Card>
           </div>
