@@ -4,10 +4,43 @@ import { replicateCampaignPhotoToUsers } from '@/lib/replicate-campaign-photo'
 
 export const dynamic = 'force-dynamic'
 
+const USUARIOS_CACHE_TTL_MS = 45_000
+const PERFIS_SELECT_COLUMNS =
+  'id, email, nome, username, funcao, regime_contratacao, equipe, supervisor_id, supervisor_nome, avatar_url, foto_campanha_url, foto_proposta_url, status, padrinho_id, padrinho_nome, rh_mensagem_destaque, rh_mensagem_updated_at, created_at'
+
+type UsuariosCacheState = {
+  data: any[] | null
+  expiresAt: number
+  inFlight: Promise<any[]> | null
+}
+
+const globalForUsuariosCache = globalThis as unknown as {
+  __sharkUsuariosCache?: UsuariosCacheState
+}
+
+const getUsuariosCache = (): UsuariosCacheState => {
+  if (!globalForUsuariosCache.__sharkUsuariosCache) {
+    globalForUsuariosCache.__sharkUsuariosCache = {
+      data: null,
+      expiresAt: 0,
+      inFlight: null,
+    }
+  }
+  return globalForUsuariosCache.__sharkUsuariosCache
+}
+
+const invalidateUsuariosCache = () => {
+  const cache = getUsuariosCache()
+  cache.data = null
+  cache.expiresAt = 0
+  cache.inFlight = null
+}
+
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')
+    const forceRefresh = searchParams.get('refresh') === '1'
     const supabaseAdmin = createAdminClient();
 
     if (id) {
@@ -16,18 +49,20 @@ export async function GET(request: Request) {
       try {
         const { data } = await supabaseAdmin
           .from('perfis')
-          .select('*')
+          .select(PERFIS_SELECT_COLUMNS)
           .eq('id', id)
           .maybeSingle()
         perfilRow = data
       } catch (_) {}
 
-      // 2. Busca Auth como fallback seguro de compatibilidade
+      // 2. Busca Auth apenas se não encontrou na tabela public.perfis
       let authUser: any = null
-      try {
-        const { data } = await supabaseAdmin.auth.admin.getUserById(id)
-        authUser = data?.user
-      } catch (_) {}
+      if (!perfilRow) {
+        try {
+          const { data } = await supabaseAdmin.auth.admin.getUserById(id)
+          authUser = data?.user
+        } catch (_) {}
+      }
 
       if (!perfilRow && !authUser) {
         return NextResponse.json({ error: 'Usuário não encontrado' }, { status: 404 })
@@ -37,21 +72,27 @@ export async function GET(request: Request) {
       let supervisorNome = perfilRow?.supervisor_nome || metadata.supervisor_nome
       const supervisorId = perfilRow?.supervisor_id || metadata.supervisor_id
 
-      // Se o nome do supervisor estiver ausente mas o ID existir, busca na tabela perfis ou no auth
+      // Se o nome do supervisor estiver ausente mas o ID existir, aproveita o cache em memória ou busca na tabela perfis / auth
       if (!supervisorNome && supervisorId) {
-        const { data: supPerfil } = await supabaseAdmin
-          .from('perfis')
-          .select('nome')
-          .eq('id', supervisorId)
-          .maybeSingle()
+        const cache = getUsuariosCache()
+        const cachedSup = cache.data?.find((u) => u.id === supervisorId)
+        if (cachedSup?.nome) {
+          supervisorNome = cachedSup.nome
+        } else {
+          const { data: supPerfil } = await supabaseAdmin
+            .from('perfis')
+            .select('nome')
+            .eq('id', supervisorId)
+            .maybeSingle()
 
-        if (supPerfil?.nome) {
-          supervisorNome = supPerfil.nome
-        } else if (authUser) {
-          const { data: supervisorUser } = await supabaseAdmin.auth.admin.getUserById(supervisorId)
-          if (supervisorUser?.user?.user_metadata) {
-            const sMeta = supervisorUser.user.user_metadata
-            supervisorNome = sMeta.nome_completo || sMeta.full_name || 'Sem Nome'
+          if (supPerfil?.nome) {
+            supervisorNome = supPerfil.nome
+          } else {
+            const { data: supervisorUser } = await supabaseAdmin.auth.admin.getUserById(supervisorId)
+            if (supervisorUser?.user?.user_metadata) {
+              const sMeta = supervisorUser.user.user_metadata
+              supervisorNome = sMeta.nome_completo || sMeta.full_name || 'Sem Nome'
+            }
           }
         }
       }
@@ -84,125 +125,142 @@ export async function GET(request: Request) {
       })
     }
 
-    // 1. Tenta consulta direta e veloz na tabela public.perfis (Virada da Leitura)
-    try {
-      const { data: perfisData, error: perfisError } = await supabaseAdmin
-        .from('perfis')
-        .select('*')
-        .order('nome', { ascending: true })
+    const cache = getUsuariosCache()
+    const now = Date.now()
 
-      if (!perfisError && perfisData && perfisData.length > 0) {
-        const nameMap = new Map<string, string>()
-        perfisData.forEach(p => {
-          nameMap.set(p.id, p.nome || 'Sem Nome')
-        })
-
-        const combinedUsers = perfisData.map((p) => {
-          const supervisorId = p.supervisor_id
-          let supervisorNome = p.supervisor_nome
-          if (!supervisorNome && supervisorId && nameMap.has(supervisorId)) {
-            supervisorNome = nameMap.get(supervisorId)
-          }
-
-          const rhMsgUpdatedAt = p.rh_mensagem_updated_at
-          let activeRhMsg = p.rh_mensagem_destaque || ''
-          if (activeRhMsg && rhMsgUpdatedAt && (Date.now() - new Date(rhMsgUpdatedAt).getTime() > 24 * 60 * 60 * 1000)) {
-            activeRhMsg = ''
-          }
-
-          return {
-            id: p.id,
-            email: p.email,
-            nome: p.nome || 'Sem Nome',
-            username: p.username,
-            funcao: p.funcao || 'Corretor',
-            regime_contratacao: p.regime_contratacao || '',
-            equipe: p.equipe || 'Shark',
-            supervisor_id: supervisorId,
-            supervisor_nome: supervisorNome || 'Nenhum',
-            avatar_url: p.avatar_url || `https://picsum.photos/seed/${p.username || p.id}/200/200`,
-            foto_campanha_url: p.foto_campanha_url || '',
-            foto_proposta_url: p.foto_proposta_url || '',
-            status: (p.status || 'ATIVO').toUpperCase(),
-            padrinho_id: p.padrinho_id || '',
-            padrinho_nome: p.padrinho_nome || '',
-            rh_mensagem_destaque: activeRhMsg,
-            created_at: p.created_at,
-            last_sign_in_at: null
-          }
-        })
-
-        return NextResponse.json(combinedUsers)
-      }
-    } catch (perfisErr) {
-      console.warn('[API Usuarios] Consulta a public.perfis falhou, usando fallback no Auth:', perfisErr)
+    if (!forceRefresh && cache.data && now < cache.expiresAt) {
+      return NextResponse.json(cache.data)
     }
 
-    // 2. Fallback de compatibilidade no Auth caso a tabela não responda
-    let users: any[] = []
-    let page = 1
-    const perPage = 1000
-    while (true) {
-      const { data: listData, error: listError } = await supabaseAdmin.auth.admin.listUsers({
-        page,
-        perPage
+    if (!forceRefresh && cache.inFlight) {
+      const sharedResult = await cache.inFlight
+      return NextResponse.json(sharedResult)
+    }
+
+    const loadAllUsers = async (): Promise<any[]> => {
+      // 1. Tenta consulta direta e veloz na tabela public.perfis (Virada da Leitura)
+      try {
+        const { data: perfisData, error: perfisError } = await supabaseAdmin
+          .from('perfis')
+          .select(PERFIS_SELECT_COLUMNS)
+          .order('nome', { ascending: true })
+
+        if (!perfisError && perfisData && perfisData.length > 0) {
+          const nameMap = new Map<string, string>()
+          perfisData.forEach(p => {
+            nameMap.set(p.id, p.nome || 'Sem Nome')
+          })
+
+          return perfisData.map((p) => {
+            const supervisorId = p.supervisor_id
+            let supervisorNome = p.supervisor_nome
+            if (!supervisorNome && supervisorId && nameMap.has(supervisorId)) {
+              supervisorNome = nameMap.get(supervisorId)
+            }
+
+            const rhMsgUpdatedAt = p.rh_mensagem_updated_at
+            let activeRhMsg = p.rh_mensagem_destaque || ''
+            if (activeRhMsg && rhMsgUpdatedAt && (Date.now() - new Date(rhMsgUpdatedAt).getTime() > 24 * 60 * 60 * 1000)) {
+              activeRhMsg = ''
+            }
+
+            return {
+              id: p.id,
+              email: p.email,
+              nome: p.nome || 'Sem Nome',
+              username: p.username,
+              funcao: p.funcao || 'Corretor',
+              regime_contratacao: p.regime_contratacao || '',
+              equipe: p.equipe || 'Shark',
+              supervisor_id: supervisorId,
+              supervisor_nome: supervisorNome || 'Nenhum',
+              avatar_url: p.avatar_url || `https://picsum.photos/seed/${p.username || p.id}/200/200`,
+              foto_campanha_url: p.foto_campanha_url || '',
+              foto_proposta_url: p.foto_proposta_url || '',
+              status: (p.status || 'ATIVO').toUpperCase(),
+              padrinho_id: p.padrinho_id || '',
+              padrinho_nome: p.padrinho_nome || '',
+              rh_mensagem_destaque: activeRhMsg,
+              created_at: p.created_at,
+              last_sign_in_at: null
+            }
+          })
+        }
+      } catch (perfisErr) {
+        console.warn('[API Usuarios] Consulta a public.perfis falhou, usando fallback no Auth:', perfisErr)
+      }
+
+      // 2. Fallback de compatibilidade no Auth caso a tabela não responda
+      let users: any[] = []
+      let page = 1
+      const perPage = 1000
+      while (true) {
+        const { data: listData, error: listError } = await supabaseAdmin.auth.admin.listUsers({
+          page,
+          perPage
+        })
+        if (listError) throw listError
+        const pageUsers = listData?.users || []
+        users = users.concat(pageUsers)
+        if (pageUsers.length < perPage) break
+        page++
+      }
+
+      const nameMap = new Map<string, string>()
+      users.forEach(user => {
+        const metadata = user.user_metadata || {}
+        nameMap.set(user.id, metadata.nome_completo || metadata.full_name || 'Sem Nome')
       })
-      if (listError) throw listError
-      const pageUsers = listData?.users || []
-      users = users.concat(pageUsers)
-      if (pageUsers.length < perPage) break
-      page++
+
+      return users.map((user) => {
+        const metadata = user.user_metadata || {};
+        const supervisorId = metadata.supervisor_id;
+        let supervisorNome = metadata.supervisor_nome;
+        
+        if (!supervisorNome && supervisorId && nameMap.has(supervisorId)) {
+          supervisorNome = nameMap.get(supervisorId);
+        }
+
+        const rawName = metadata.nome_completo || metadata.full_name || 'Sem Nome'
+
+        const rhMsgUpdatedAt = metadata.rh_mensagem_updated_at;
+        let activeRhMsg = metadata.rh_mensagem_destaque || '';
+        if (activeRhMsg && rhMsgUpdatedAt && (Date.now() - new Date(rhMsgUpdatedAt).getTime() > 24 * 60 * 60 * 1000)) {
+          activeRhMsg = '';
+        }
+
+        return {
+          id: user.id,
+          email: user.email,
+          nome: rawName,
+          username: metadata.username,
+          funcao: metadata.funcao || 'Corretor',
+          regime_contratacao: metadata.regime_contratacao || '',
+          equipe: metadata.equipe || 'Shark',
+          supervisor_id: metadata.supervisor_id,
+          supervisor_nome: supervisorNome,
+          avatar_url: metadata.avatar_url || `https://picsum.photos/seed/${metadata.username || user.id}/200/200`,
+          foto_campanha_url: metadata.foto_campanha_url || '',
+          foto_proposta_url: metadata.foto_proposta_url || '',
+          status: (metadata.status || 'ATIVO').toUpperCase(),
+          padrinho_id: metadata.padrinho_id || '',
+          padrinho_nome: metadata.padrinho_nome || '',
+          rh_mensagem_destaque: activeRhMsg,
+          created_at: user.created_at,
+          last_sign_in_at: user.last_sign_in_at
+        }
+      })
     }
 
-    // Create a map for quick name lookup
-    const nameMap = new Map<string, string>()
-    users.forEach(user => {
-      const metadata = user.user_metadata || {}
-      nameMap.set(user.id, metadata.nome_completo || metadata.full_name || 'Sem Nome')
-    })
-
-    // Mesclar dados
-    const combinedUsers = users.map((user) => {
-      const metadata = user.user_metadata || {};
-      const supervisorId = metadata.supervisor_id;
-      let supervisorNome = metadata.supervisor_nome;
-      
-      // If supervisor_nome is missing but id is present, try to find it in our list
-      if (!supervisorNome && supervisorId && nameMap.has(supervisorId)) {
-        supervisorNome = nameMap.get(supervisorId);
-      }
-
-      let rawName = metadata.nome_completo || metadata.full_name || 'Sem Nome'
-
-      const rhMsgUpdatedAt = metadata.rh_mensagem_updated_at;
-      let activeRhMsg = metadata.rh_mensagem_destaque || '';
-      if (activeRhMsg && rhMsgUpdatedAt && (Date.now() - new Date(rhMsgUpdatedAt).getTime() > 24 * 60 * 60 * 1000)) {
-        activeRhMsg = '';
-      }
-
-      return {
-        id: user.id,
-        email: user.email,
-        nome: rawName,
-        username: metadata.username,
-        funcao: metadata.funcao || 'Corretor',
-        regime_contratacao: metadata.regime_contratacao || '',
-        equipe: metadata.equipe || 'Shark',
-        supervisor_id: metadata.supervisor_id,
-        supervisor_nome: supervisorNome,
-        avatar_url: metadata.avatar_url || `https://picsum.photos/seed/${metadata.username || user.id}/200/200`,
-        foto_campanha_url: metadata.foto_campanha_url || '',
-        foto_proposta_url: metadata.foto_proposta_url || '',
-        status: (metadata.status || 'ATIVO').toUpperCase(),
-        padrinho_id: metadata.padrinho_id || '',
-        padrinho_nome: metadata.padrinho_nome || '',
-        rh_mensagem_destaque: activeRhMsg,
-        created_at: user.created_at,
-        last_sign_in_at: user.last_sign_in_at
-      }
-    })
-
-    return NextResponse.json(combinedUsers)
+    cache.inFlight = loadAllUsers()
+    try {
+      const result = await cache.inFlight
+      cache.data = result
+      cache.expiresAt = Date.now() + USUARIOS_CACHE_TTL_MS
+      return NextResponse.json(result)
+    } finally {
+      cache.inFlight = null
+    }
   } catch (error: unknown) {
     console.error('Erro ao listar usuários:', error)
     const message = error instanceof Error ? error.message : 'Erro interno';
@@ -237,6 +295,7 @@ export async function POST(request: Request) {
 
     if (authError) throw authError
 
+    invalidateUsuariosCache()
     return NextResponse.json({ user: authUser.user })
   } catch (error: unknown) {
     console.error('Erro ao criar usuário:', error)
@@ -349,6 +408,7 @@ export async function PUT(request: Request) {
       )
     }
 
+    invalidateUsuariosCache()
     return NextResponse.json({ success: true, campaignReplicatedCount })
   } catch (error: unknown) {
     console.error('Erro ao atualizar usuário:', error)
@@ -471,6 +531,7 @@ export async function DELETE(request: Request) {
     const { error: authError } = await supabaseAdmin.auth.admin.deleteUser(id)
     if (authError) throw authError
 
+    invalidateUsuariosCache()
     return NextResponse.json({ success: true })
   } catch (error: unknown) {
     console.error('Erro ao deletar usuário:', error)

@@ -1018,7 +1018,7 @@ export default function DashboardPage() {
         const { data: goalsConfigs, error: goalsError } = await withRetry(() => 
           supabase
             .from('metas_config')
-            .select('*')
+            .select('tipo, alvo_id, valor_mensal')
             .eq('ano', currentYear)
             .eq('mes', currentMonth)
         )
@@ -1087,7 +1087,7 @@ export default function DashboardPage() {
         const { data: campaignData, error: campaignError } = await withRetry(() => 
           supabase
             .from('campanhas')
-            .select('*')
+            .select('id, nome, filtros, publico_estimado, user_id, created_at')
             .order('created_at', { ascending: false })
         )
 
@@ -1397,35 +1397,50 @@ export default function DashboardPage() {
             }
           }
 
-        // Fetch approved tickets for selected period (or current month fallback) to populate intern/PJ ranking columns
+        // Fetch approved tickets for selected period (via SQL RPC with automatic fallback)
         const approvedTicketsStart = customStart || targetMonthStart
         const approvedTicketsEnd = customEnd || targetMonthEnd
-
-        const { data: monthApprovedTicketsRes, error: monthApprovedTicketsError } = await withRetry(() =>
-          supabase
-            .from("chamados")
-            .select("status, created_at, user_id")
-            .gte("created_at", approvedTicketsStart.toISOString())
-            .lte("created_at", approvedTicketsEnd.toISOString())
-        )
+        const normalizedApprovedList = Array.from(new Set(APROVADOS_LABELS.map(label => normalizeStatus(label.toUpperCase()))))
 
         const approvedTicketsByUser: Record<string, number> = {}
-        if (monthApprovedTicketsRes && !monthApprovedTicketsError) {
-          monthApprovedTicketsRes.forEach(ticket => {
-            if (!ticket.user_id) return
-            const ticketStatusUpper = (ticket.status || 'ABERTO').toUpperCase()
-            const ticketStatusNormalized = normalizeStatus(ticket.status || 'ABERTO')
-            
-            const isApproved = APROVADOS_LABELS.some(label => {
-              const u = label.toUpperCase()
-              const ua = normalizeStatus(u)
-              return ticketStatusUpper === u || ticketStatusNormalized === ua
-            })
-            
-            if (isApproved) {
-              approvedTicketsByUser[ticket.user_id] = (approvedTicketsByUser[ticket.user_id] || 0) + 1
+        const { data: rpcApprovedData, error: rpcApprovedError } = await supabase.rpc('get_dashboard_approved_tickets_by_user', {
+          p_start_ts: approvedTicketsStart.toISOString(),
+          p_end_ts: approvedTicketsEnd.toISOString(),
+          p_approved_statuses: normalizedApprovedList
+        })
+
+        if (!rpcApprovedError && Array.isArray(rpcApprovedData)) {
+          rpcApprovedData.forEach((row: { user_id?: string; approved_count?: number }) => {
+            if (row.user_id) {
+              approvedTicketsByUser[row.user_id] = Number(row.approved_count || 0)
             }
           })
+        } else {
+          const { data: monthApprovedTicketsRes, error: monthApprovedTicketsError } = await withRetry(() =>
+            supabase
+              .from("chamados")
+              .select("status, created_at, user_id")
+              .gte("created_at", approvedTicketsStart.toISOString())
+              .lte("created_at", approvedTicketsEnd.toISOString())
+          )
+
+          if (monthApprovedTicketsRes && !monthApprovedTicketsError) {
+            monthApprovedTicketsRes.forEach(ticket => {
+              if (!ticket.user_id) return
+              const ticketStatusUpper = (ticket.status || 'ABERTO').toUpperCase()
+              const ticketStatusNormalized = normalizeStatus(ticket.status || 'ABERTO')
+              
+              const isApproved = APROVADOS_LABELS.some(label => {
+                const u = label.toUpperCase()
+                const ua = normalizeStatus(u)
+                return ticketStatusUpper === u || ticketStatusNormalized === ua
+              })
+              
+              if (isApproved) {
+                approvedTicketsByUser[ticket.user_id] = (approvedTicketsByUser[ticket.user_id] || 0) + 1
+              }
+            })
+          }
         }
 
         const brokerMetrics: Record<string, { 
@@ -2342,8 +2357,8 @@ export default function DashboardPage() {
         }
         
         let ticketsQuery = supabase.from('chamados').select(`
-          *,
-          status_chamados:status_id (*)
+          id, status, status_id, origem, convenio, valor_operacao, margem, margem_liquida_5, margem_beneficio_5, descricao, user_id, user_nome, created_at,
+          status_chamados:status_id (id, nome, cor)
         `)
         
         // Filter by role - Show complete data (unfiltered) for Admin, Developer, Supervisor, Monitoramento, and Operacional
@@ -2701,39 +2716,48 @@ export default function DashboardPage() {
           const startOfYearDate = new Date(targetYear, 0, 1)
           const startOfYearISO = startOfYearDate.toISOString()
 
-          // Fetch annual produced - ignore date filters completely (from Jan 1st of targetYear onwards)
-          // Since it only shows the accumulated production from start of year to today, we do not filter by custom date range
-          const annualQuery = supabase
-            .from('propostas')
-            .select('valor_producao, updated_at, data_pago_cliente')
-            .in('status', paidStatuses)
-            .or(`updated_at.gte.${startOfYearISO},data_pago_cliente.gte.${startOfYearISO}`)
-            .order('updated_at', { ascending: false })
-            .order('id', { ascending: true })
-          
-          const annualProposals = await fetchAll(annualQuery)
+          // Fetch annual produced via SQL RPC (with automatic fallback if migration not yet applied)
+          let annualProducedValue = 0
+          const { data: rpcAnnualData, error: rpcAnnualError } = await supabase.rpc('get_dashboard_annual_produced', {
+            p_target_year: targetYear,
+            p_paid_statuses: paidStatuses
+          })
 
-          // Jan-Mar 2026 pre-system production value: R$ 1.463.607,97
-          const baseAccumulatedPast = targetYear === 2026 ? 1463607.97 : 0
-
-          const annualProducedValue = baseAccumulatedPast + (annualProposals || []).reduce((acc, p) => {
-            const val = parseCurrency(p.valor_producao)
-            const pDate = p.data_pago_cliente ? (parseDateSafe(p.data_pago_cliente) || new Date(p.updated_at)) : new Date(p.updated_at)
+          if (!rpcAnnualError && rpcAnnualData !== null && rpcAnnualData !== undefined) {
+            annualProducedValue = Number(rpcAnnualData) || 0
+          } else {
+            const annualQuery = supabase
+              .from('propostas')
+              .select('valor_producao, updated_at, data_pago_cliente')
+              .in('status', paidStatuses)
+              .or(`updated_at.gte.${startOfYearISO},data_pago_cliente.gte.${startOfYearISO}`)
+              .order('updated_at', { ascending: false })
+              .order('id', { ascending: true })
             
-            // Only count if it is within the target year (e.g. 2026)
-            if (pDate.getFullYear() === targetYear) {
-              // If we are in 2026, we ignore any database contracts paid before April 1st, 2026 to avoid double-counting
-              if (targetYear === 2026 && pDate < new Date('2026-04-01T00:00:00')) {
-                return acc
+            const annualProposals = await fetchAll(annualQuery)
+
+            // Jan-Mar 2026 pre-system production value: R$ 1.463.607,97
+            const baseAccumulatedPast = targetYear === 2026 ? 1463607.97 : 0
+
+            annualProducedValue = baseAccumulatedPast + (annualProposals || []).reduce((acc, p) => {
+              const val = parseCurrency(p.valor_producao)
+              const pDate = p.data_pago_cliente ? (parseDateSafe(p.data_pago_cliente) || new Date(p.updated_at)) : new Date(p.updated_at)
+              
+              // Only count if it is within the target year (e.g. 2026)
+              if (pDate.getFullYear() === targetYear) {
+                // If we are in 2026, we ignore any database contracts paid before April 1st, 2026 to avoid double-counting
+                if (targetYear === 2026 && pDate < new Date('2026-04-01T00:00:00')) {
+                  return acc
+                }
+                return acc + (isNaN(val) ? 0 : val)
               }
-              return acc + (isNaN(val) ? 0 : val)
-            }
-            return acc
-          }, 0)
+              return acc
+            }, 0)
+          }
           
           const { data: goalsData } = await supabase
             .from('metas_config')
-            .select('*')
+            .select('tipo, mes, valor_mensal')
             .eq('ano', targetYear)
 
           const annualGoalConfig = goalsData?.find(g => g.tipo === 'empresa' && g.mes === 0)
@@ -2800,7 +2824,7 @@ export default function DashboardPage() {
 
         const { data: interviewData, error: interviewError } = await supabase
           .from('hr_interviews')
-          .select('*')
+          .select('id, name, phone, date, time, fase, plataforma, area, notes, tipo')
           .eq('date', todayDateStrForCard)
 
         if (!interviewError && interviewData) {

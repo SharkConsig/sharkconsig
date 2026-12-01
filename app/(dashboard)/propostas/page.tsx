@@ -253,6 +253,28 @@ export default function ProposalsPage() {
   const [endDate, setEndDate] = useState("")
   const [dateFilterType, setDateFilterType] = useState<"DIGITACAO" | "PAGAMENTO">("DIGITACAO")
   const [expandedProposalId, setExpandedProposalId] = useState<string | null>(null)
+  const [expandedProposalDetailsMap, setExpandedProposalDetailsMap] = useState<Record<string, Proposal>>({})
+
+  useEffect(() => {
+    if (!expandedProposalId) return
+    let isCancelled = false
+    supabase
+      .from('propostas')
+      .select('*')
+      .eq('id_lead', expandedProposalId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!isCancelled && data) {
+          setExpandedProposalDetailsMap(prev => ({
+            ...prev,
+            [expandedProposalId]: data as Proposal
+          }))
+        }
+      })
+    return () => {
+      isCancelled = true
+    }
+  }, [expandedProposalId])
   const [isStatusModalOpen, setIsStatusModalOpen] = useState(false)
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false)
   const [isInterventionModalOpen, setIsInterventionModalOpen] = useState(false)
@@ -636,8 +658,21 @@ export default function ProposalsPage() {
 
       const nowIso = new Date().toISOString()
 
+      // Busca linha completa sob demanda para preservar anexos e campos detalhados na clonagem
+      let sourceProposal: any = proposal
+      try {
+        const { data: fullRow } = await supabase
+          .from('propostas')
+          .select('*')
+          .eq('id_lead', proposal.id_lead)
+          .maybeSingle()
+        if (fullRow) {
+          sourceProposal = { ...proposal, ...fullRow }
+        }
+      } catch {}
+
       // Omit primary key 'id' and computed UI/joined fields like 'nome_corretor' and 'is_from_kanban'
-      const { id, nome_corretor, resposta_corretor, expanded, anexos, historico, is_from_kanban, ...proposalFields } = proposal as any
+      const { id, nome_corretor, resposta_corretor, expanded, anexos, historico, is_from_kanban, ...proposalFields } = sourceProposal as any
 
       const cloneData = {
         ...proposalFields,
@@ -726,40 +761,60 @@ export default function ProposalsPage() {
         console.warn("Erro ao buscar usuários para mapeamento:", err)
       }
 
-      let query = supabase.from('propostas').select('*')
-      
-      const isUserSupervisorOnly = (isSupervisor || perfil.role === 'Supervisor') && !isAdmin && !isDeveloper && !isOperational;
+      const PROPOSTAS_LIST_COLUMNS = [
+        'id', 'id_lead', 'cliente_cpf', 'nome_cliente', 'origem', 'convenio', 'banco', 'tipo_operacao', 'status',
+        'corretor_id', 'corretor', 'equipe', 'estagiario_colaborador_id', 'estagiario_colaborador_nome',
+        'ade', 'data_digitacao', 'data_pago_cliente', 'data_consulta',
+        'valor_producao', 'valor_producao_operacional', 'valor_operacao', 'valor_cliente',
+        'valor_operacao_operacional', 'valor_cliente_operacional', 'valor_parcela',
+        'obs_corretor', 'obs_operacional', 'observacoes',
+        'intervencao_operacional', 'intervencao_operacional_id', 'intervencao_operacional_nome',
+        'intervencao_motivo', 'intervencao_data', 'intervencao_autor_id', 'intervencao_autor_nome',
+        'created_at', 'updated_at'
+      ].join(', ')
 
-      if (isCorretor) {
-        // Se corretor tiver estagiários vinculados (padrinho), inclui também + intervenções em que participa
-        const myEstagiarios = usersList
-          .filter((u) => u.padrinho_id === perfil.id)
-          .map((u) => u.id)
-        if (myEstagiarios.length > 0) {
-          const ids = [perfil.id, ...myEstagiarios]
-          query = query.or(`corretor_id.in.(${ids.join(",")}),intervencao_operacional_id.eq.${perfil.id},intervencao_motivo.ilike.%${perfil.id}%`)
-        } else {
-          query = query.or(`corretor_id.eq.${perfil.id},intervencao_operacional_id.eq.${perfil.id},intervencao_motivo.ilike.%${perfil.id}%`)
+      const buildProposalsQuery = (selectCols: string) => {
+        let q = supabase.from('propostas').select(selectCols)
+        const isUserSupervisorOnly = (isSupervisor || perfil.role === 'Supervisor') && !isAdmin && !isDeveloper && !isOperational
+
+        if (isCorretor) {
+          const myEstagiarios = usersList
+            .filter((u) => u.padrinho_id === perfil.id)
+            .map((u) => u.id)
+          if (myEstagiarios.length > 0) {
+            const ids = [perfil.id, ...myEstagiarios]
+            q = q.or(`corretor_id.in.(${ids.join(",")}),intervencao_operacional_id.eq.${perfil.id},intervencao_motivo.ilike.%${perfil.id}%`)
+          } else {
+            q = q.or(`corretor_id.eq.${perfil.id},intervencao_operacional_id.eq.${perfil.id},intervencao_motivo.ilike.%${perfil.id}%`)
+          }
+        } else if (isUserSupervisorOnly) {
+          const subordinates = usersList
+            .filter((u) => u.supervisor_id === perfil.id || u.padrinho_id === perfil.id)
+            .map((u) => u.id)
+          q = q.in('corretor_id', [...subordinates, perfil.id])
         }
-      } else if (isUserSupervisorOnly) {
-        // Supervisor vê apenas as suas propostas e as propostas dos corretores/estagiários da sua equipe
-        const subordinates = usersList
-          .filter((u) => u.supervisor_id === perfil.id || u.padrinho_id === perfil.id)
-          .map((u) => u.id)
-        
-        query = query.in('corretor_id', [...subordinates, perfil.id])
+        return q
       }
-      // Se for operacional, administrador ou desenvolvedor, não filtra por equipe (vê tudo)
 
+      let activeSelectCols = PROPOSTAS_LIST_COLUMNS
       let allProposals: Proposal[] = []
       let from = 0
       const batchSize = 1000
       let hasMore = true
 
       while (hasMore) {
-        const { data, error } = await query
+        let { data, error } = await buildProposalsQuery(activeSelectCols)
           .order('updated_at', { ascending: false })
           .range(from, from + batchSize - 1)
+
+        if (error && activeSelectCols !== '*' && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').includes('does not exist'))) {
+          activeSelectCols = '*'
+          const fallbackRes = await buildProposalsQuery('*')
+            .order('updated_at', { ascending: false })
+            .range(from, from + batchSize - 1)
+          data = fallbackRes.data
+          error = fallbackRes.error
+        }
 
         if (error) throw error
 
@@ -1999,7 +2054,7 @@ export default function ProposalsPage() {
                             <td colSpan={14} className="p-0 border-b border-slate-200">
                               <div className="animate-in slide-in-from-top-2 duration-300">
                                 <ProposalDetailsAccordion 
-                                  proposal={proposal} 
+                                  proposal={expandedProposalDetailsMap[proposal.id_lead] ? { ...proposal, ...expandedProposalDetailsMap[proposal.id_lead], nome_corretor: proposal.nome_corretor, equipe: proposal.equipe, origem: proposal.origem } : proposal} 
                                   onRefresh={fetchProposals}
                                 />
                                 <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-center">

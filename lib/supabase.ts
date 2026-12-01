@@ -62,7 +62,15 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   }
 });
 
+const globalForSupabase = globalThis as unknown as {
+  __sharkSupabaseAdminClient?: ReturnType<typeof createClient>;
+};
+
 export const createAdminClient = () => {
+  if (typeof window === 'undefined' && globalForSupabase.__sharkSupabaseAdminClient) {
+    return globalForSupabase.__sharkSupabaseAdminClient;
+  }
+
   const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || 
                           process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY ||
                           getEnvVarByPrefix('SUPABASE_SERVICE_ROLE_KEY') ||
@@ -72,10 +80,17 @@ export const createAdminClient = () => {
     console.warn('SUPABASE_SERVICE_ROLE_KEY is not defined. Usando cliente padrão com anon key.');
     return supabase;
   }
-  return createClient(supabaseUrl, serviceRoleKey, {
+
+  const client = createClient(supabaseUrl, serviceRoleKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false
     }
   });
+
+  if (typeof window === 'undefined') {
+    globalForSupabase.__sharkSupabaseAdminClient = client;
+  }
+
+  return client;
 };

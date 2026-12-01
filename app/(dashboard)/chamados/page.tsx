@@ -870,6 +870,8 @@ export default function TicketsPage() {
   const isFetchingTicketsRef = React.useRef(false)
   const lastTicketsFetchAtRef = React.useRef(0)
   const allowedUserIdsCacheRef = React.useRef<{ key: string; ids: string[] | null; fetchedAt: number } | null>(null)
+  const lastFullSyncKeyRef = React.useRef<string>("")
+  const lastSyncedCursorRef = React.useRef<string | null>(null)
   const [expandedAttachmentsMap, setExpandedAttachmentsMap] = useState<Record<string, {
     arquivo_rg_frente?: string | null
     arquivo_rg_verso?: string | null
@@ -1011,6 +1013,61 @@ export default function TicketsPage() {
         return q.order('updated_at', { ascending: false, nullsFirst: false }).order('id', { ascending: false })
       }
 
+      const currentFilterKey = `${user.id}_${perfil.id}_${perfil.role}_${startDate}_${endDate}`
+      const canRunDelta = Boolean(
+        typeof isSilent === "boolean" &&
+        isSilent &&
+        lastFullSyncKeyRef.current === currentFilterKey &&
+        lastSyncedCursorRef.current
+      )
+
+      if (canRunDelta && lastSyncedCursorRef.current) {
+        const sinceIso = lastSyncedCursorRef.current
+        const { data: deltaBatch, error: deltaErr } = await withRetry(() =>
+          buildBaseQuery()
+            .or(`updated_at.gte.${sinceIso},created_at.gte.${sinceIso}`)
+            .range(0, 999)
+        )
+
+        if (deltaErr) {
+          console.error("Erro no sync incremental de chamados:", deltaErr)
+          throw deltaErr
+        }
+
+        const deltaRows = (deltaBatch || []) as Ticket[]
+        if (deltaRows.length < 1000) {
+          if (deltaRows.length > 0) {
+            let maxDeltaTs = 0
+            for (const row of deltaRows) {
+              const ts = Date.parse(row.updated_at || row.created_at || "")
+              if (!isNaN(ts) && ts > maxDeltaTs) maxDeltaTs = ts
+            }
+            if (maxDeltaTs > 0) {
+              lastSyncedCursorRef.current = new Date(maxDeltaTs - 30_000).toISOString()
+            }
+
+            setTickets(prev => {
+              const mergedMap = new Map<string, Ticket>()
+              for (const existing of prev) {
+                mergedMap.set(String(existing.id), existing)
+              }
+              for (const updated of deltaRows) {
+                mergedMap.set(String(updated.id), updated)
+              }
+              return Array.from(mergedMap.values()).sort((a, b) => {
+                const parsedA = a.updated_at ? Date.parse(a.updated_at) : NaN
+                const parsedB = b.updated_at ? Date.parse(b.updated_at) : NaN
+                const ta = Number.isFinite(parsedA) ? parsedA : -Infinity
+                const tb = Number.isFinite(parsedB) ? parsedB : -Infinity
+                if (tb !== ta) return tb - ta
+                return Number(b.id) - Number(a.id)
+              })
+            })
+          }
+          return
+        }
+      }
+
       const step = 1000
       const { data: firstBatch, error: firstErr } = await withRetry(() => 
         buildBaseQuery().range(0, step - 1)
@@ -1051,6 +1108,16 @@ export default function TicketsPage() {
           offset += step * 2
         }
       }
+
+      let maxServerTs = 0
+      for (const row of all) {
+        const ts = Date.parse(row.updated_at || row.created_at || "")
+        if (!isNaN(ts) && ts > maxServerTs) maxServerTs = ts
+      }
+      lastFullSyncKeyRef.current = currentFilterKey
+      lastSyncedCursorRef.current = maxServerTs > 0
+        ? new Date(maxServerTs - 30_000).toISOString()
+        : null
 
       setTickets(all)
     } catch (error: unknown) {

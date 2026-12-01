@@ -2873,9 +2873,669 @@ export default function KanbanPage() {
 
   const isFetchingChamadosRef = useRef(false)
   const lastChamadosFetchAtRef = useRef(0)
+  const lastKanbanSyncIsoRef = useRef<string | null>(null)
   const pendingBackgroundRefreshRef = useRef(false)
   const estagiariosCacheRef = useRef<{ userId: string; ids: string[]; fetchedAt: number } | null>(null)
   const syncedClosedProposalIdsRef = useRef<Set<string>>(new Set())
+  const ticketsRef = useRef<TicketItem[]>([])
+
+  useEffect(() => {
+    ticketsRef.current = tickets
+  }, [tickets])
+
+  const chunkArrayHelper = useCallback(<T,>(arr: T[], size: number): T[][] => {
+    const res: T[][] = []
+    for (let i = 0; i < arr.length; i += size) {
+      res.push(arr.slice(i, i + size))
+    }
+    return res
+  }, [])
+
+  const getEstagiariosIdsForCurrentUser = useCallback(async (): Promise<string[]> => {
+    if (isGestor || !user || userRole !== "Corretor") return []
+    const cachedEst = estagiariosCacheRef.current
+    if (cachedEst && cachedEst.userId === user.id && (Date.now() - cachedEst.fetchedAt < 300000)) {
+      return cachedEst.ids
+    }
+    let ids: string[] = []
+    try {
+      const res = await fetch("/api/usuarios")
+      if (res.ok) {
+        const allUsers = await res.json()
+        ids = allUsers
+          .filter((u: { padrinho_id: string }) => u.padrinho_id === user.id)
+          .map((u: { id: string }) => u.id)
+      }
+    } catch {
+      // ignore
+    }
+    estagiariosCacheRef.current = { userId: user.id, ids, fetchedAt: Date.now() }
+    return ids
+  }, [isGestor, user, userRole])
+
+  const formatKanbanFichaRow = useCallback((f: any): TicketItem => {
+    const meta: TicketMetadata = (f.metadata && typeof f.metadata === "object") ? { ...f.metadata } : {}
+    const isDrawer = (f.etapa === "PERDIDO" || !f.etapa) && (
+      f.motivo_perda === "Não Existe Whatsapp" ||
+      f.motivo_perda === "Whatsapp Divergente" ||
+      (Boolean(meta.tabulacao_whatsapp) && (!f.motivo_perda || f.motivo_perda === "Não Existe Whatsapp" || f.motivo_perda === "Whatsapp Divergente"))
+    )
+    const drawerStatus = (meta.tabulacao_whatsapp === "WHATSAPP_DIVERGENTE" || f.motivo_perda === "Whatsapp Divergente")
+      ? "WHATSAPP DIVERGENTE"
+      : "NÃO EXISTE WHATSAPP"
+
+    const fEtapa = f.etapa === "EM ABORDAGEM" ? "EM RETOMADA" : f.etapa
+    meta.kanban_stage = isDrawer ? drawerStatus : (fEtapa || (meta.kanban_stage === "EM ABORDAGEM" ? "EM RETOMADA" : meta.kanban_stage) || "EM RETOMADA")
+    meta.proxima_acao = meta.proxima_acao || "Iniciar régua de retomada"
+    meta.vencimento_acao = meta.vencimento_acao || new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
+    meta.prioridade = meta.prioridade || "NORMAL"
+
+    const rawPhones = [
+      f.cliente_telefone,
+      f.cliente_telefone_2,
+      f.cliente_telefone_3,
+      meta.cliente_telefone,
+      meta.cliente_telefone_2,
+      meta.cliente_telefone_3,
+      ...(Array.isArray(meta.telefones) ? meta.telefones.map((t: any) => typeof t === "string" ? t : t?.numero) : [])
+    ].filter(Boolean) as string[]
+    const uniquePhones = Array.from(new Set(rawPhones.map(p => p.trim()).filter(Boolean)))
+
+    const rawMov = f.historico_movimentacoes
+    const historicoMov: Array<{
+      data: string
+      etapa_anterior?: string
+      etapa_nova?: string
+      autor?: string
+      motivo?: string
+    }> = Array.isArray(rawMov)
+      ? rawMov
+      : (typeof rawMov === "string" ? (() => { try { const p = JSON.parse(rawMov); return Array.isArray(p) ? p : [] } catch { return [] } })() : (Array.isArray(meta.historico_kanban) ? meta.historico_kanban : []))
+
+    if (!meta.historico_kanban && historicoMov.length > 0) {
+      meta.historico_kanban = historicoMov
+    }
+
+    return {
+      id: String(f.id),
+      status: isDrawer ? drawerStatus : (fEtapa || "EM RETOMADA"),
+      origem: f.origem || (meta as any).origem || "Não informada",
+      cliente_nome: f.cliente_nome || "Cliente sem Nome",
+      cliente_cpf: f.cliente_cpf || "",
+      cliente_telefone: uniquePhones[0] || f.cliente_telefone || "",
+      cliente_telefone_2: uniquePhones[1] || f.cliente_telefone_2 || undefined,
+      cliente_telefone_3: uniquePhones[2] || f.cliente_telefone_3 || undefined,
+      telefones: uniquePhones,
+      telefones_selecionados: Array.isArray(f.telefones_contatados)
+        ? f.telefones_contatados
+        : (Array.isArray(f.telefones_selecionados)
+            ? f.telefones_selecionados
+            : (Array.isArray(meta.telefones_selecionados) ? meta.telefones_selecionados : undefined)),
+      telefone_empresa: f.telefone_empresa || meta.telefone_empresa || undefined,
+      margem: (f.margem_disponivel !== null && f.margem_disponivel !== undefined) ? Number(f.margem_disponivel) : (meta.margem ? parseValorToNumber(meta.margem) : undefined),
+      valor_operacao: (f.valor_solicitado !== null && f.valor_solicitado !== undefined) ? Number(f.valor_solicitado) : (meta.valor_operacao ? parseValorToNumber(meta.valor_operacao) : undefined),
+      convenio: f.convenio || meta.convenio || undefined,
+      equipe: f.equipe || undefined,
+      descricao: stringifyWithMetadata(f.observacoes || "", meta),
+      user_id: f.operador_id || meta.user_id || "",
+      user_nome: f.operador_nome || meta.user_nome || undefined,
+      user_avatar: meta.user_avatar || undefined,
+      created_at: f.created_at || new Date().toISOString(),
+      updated_at: f.updated_at || new Date().toISOString(),
+      source_table: "kanban_fichas",
+      historico_movimentacoes: historicoMov
+    }
+  }, [])
+
+  const filterVisibleTicketsForUser = useCallback((formatted: TicketItem[], myEstagiariosIdsList: string[]): TicketItem[] => {
+    let ticketsFinal = formatted
+    if (!isGestor && user) {
+      if (isThiagoMelloUser) {
+        ticketsFinal = formatted.filter(t => {
+          const meta = parseMetadata(t.descricao)
+          return isThiagoTicket(t, meta)
+        })
+      } else {
+        const uId = String(user.id).trim().toLowerCase()
+        const uNome = (perfil?.nome || user.email || "").trim().toLowerCase()
+        const isEstagiarioUser = userRole === "Estágio" || userRole === "Estagio"
+        const allowedIds = isEstagiarioUser ? [uId] : [uId, ...myEstagiariosIdsList.map(id => String(id).trim().toLowerCase())]
+
+        ticketsFinal = formatted.filter(t => {
+          const meta = parseMetadata(t.descricao)
+          if (!canViewThiagoTickets && isThiagoTicket(t, meta)) return false
+
+          const tUserId = String(t.user_id || "").trim().toLowerCase()
+          const tUserNome = String(t.user_nome || "").trim().toLowerCase()
+          const metaCorretorId = String((meta as any).corretor_id || "").trim().toLowerCase()
+          const metaOperadorId = String((meta as any).operador_id || "").trim().toLowerCase()
+          const metaPadrinhoId = String((meta as any).padrinho_id || "").trim().toLowerCase()
+          const metaUserNome = String((meta as any).user_nome || (meta as any).operador_nome || (meta as any).corretor_nome || "").trim().toLowerCase()
+
+          const isOwn = (
+            (tUserId && tUserId === uId) ||
+            (metaCorretorId && metaCorretorId === uId) ||
+            (metaOperadorId && metaOperadorId === uId) ||
+            (uNome && tUserNome && (tUserNome === uNome || tUserNome.includes(uNome) || uNome.includes(tUserNome))) ||
+            (uNome && metaUserNome && (metaUserNome === uNome || metaUserNome.includes(uNome) || uNome.includes(metaUserNome)))
+          )
+          if (isOwn) return true
+
+          if (!isEstagiarioUser) {
+            const isEstagiarioApadrinhado = (
+              (tUserId && allowedIds.includes(tUserId)) ||
+              (metaOperadorId && allowedIds.includes(metaOperadorId)) ||
+              (metaPadrinhoId && metaPadrinhoId === uId) ||
+              (metaCorretorId && metaCorretorId === uId) ||
+              (meta.enviado_para_corretor === true && (meta.corretor_id === user.id || meta.corretor_nome === perfil?.nome))
+            )
+            if (isEstagiarioApadrinhado) return true
+          }
+
+          return false
+        })
+      }
+    }
+
+    if (!canViewThiagoTickets) {
+      ticketsFinal = ticketsFinal.filter(t => !isThiagoTicket(t))
+    }
+
+    return ticketsFinal
+  }, [isGestor, user, isThiagoMelloUser, isThiagoTicket, perfil?.nome, userRole, canViewThiagoTickets])
+
+  const enrichKanbanTicketsSubset = useCallback(async (
+    ticketsInput: TicketItem[],
+    replaceAll: boolean
+  ): Promise<TicketItem[]> => {
+    let ticketsEnriched = [...ticketsInput]
+    const cpfsDosCartoes = Array.from(new Set(
+      ticketsInput.map(t => (t.cliente_cpf || "").replace(/\D/g, "")).filter(Boolean)
+    ))
+
+    const allCpfVariants = new Set<string>()
+    cpfsDosCartoes.forEach(c => {
+      allCpfVariants.add(c)
+      allCpfVariants.add(c.padStart(11, "0"))
+      const unpadded = c.replace(/^0+/, "")
+      if (unpadded) allCpfVariants.add(unpadded)
+    })
+    const cpfs = Array.from(allCpfVariants).filter(Boolean)
+
+    const mapPropsByTicketId: Record<string, { ade?: string; data_digitacao?: string; status?: string }> = {}
+    const mapConcorrencia: Record<string, string[]> = {}
+
+    if (cpfsDosCartoes.length > 0 || cpfs.length > 0) {
+      try {
+        const cpfChunksChamados = chunkArrayHelper(cpfsDosCartoes, 150)
+        const cpfChunksAll = chunkArrayHelper(cpfs, 150)
+
+        const runWithLimit = async <T,>(tasks: Array<() => Promise<T>>, limit = 3): Promise<T[]> => {
+          const results: T[] = []
+          for (let i = 0; i < tasks.length; i += limit) {
+            const batch = tasks.slice(i, i + limit).map(fn => fn())
+            results.push(...await Promise.all(batch))
+          }
+          return results
+        }
+
+        const [chamadosResponses, concorrenciaResponses, propostasResponses] = await Promise.all([
+          runWithLimit(
+            cpfChunksChamados.map(chunk => async () =>
+              await supabase
+                .from("chamados")
+                .select("id, cliente_cpf, user_id, user_nome, margem, margem_liquida_5, margem_beneficio_5, valor_operacao, descricao, convenio, created_at, status")
+                .in("cliente_cpf", chunk)
+                .order("created_at", { ascending: false })
+            ),
+            3
+          ),
+          runWithLimit(
+            cpfChunksAll.map(chunk => async () =>
+              await supabase
+                .from("kanban_fichas")
+                .select("cliente_cpf, operador_nome, etapa")
+                .in("cliente_cpf", chunk)
+                .neq("etapa", "PERDIDO")
+            ),
+            3
+          ),
+          runWithLimit(
+            cpfChunksAll.map(chunk => async () =>
+              await supabase
+                .from("propostas")
+                .select("id, id_lead, cliente_cpf, ade, data_digitacao, status, corretor_id, corretor, estagiario_colaborador_id, estagiario_colaborador_nome, created_at")
+                .in("cliente_cpf", chunk)
+                .order("updated_at", { ascending: false })
+            ),
+            3
+          )
+        ])
+
+        // 1. Processar Chamados Existentes
+        const chamadosExistentes: any[] = []
+        chamadosResponses.forEach(r => {
+          if (r.data) chamadosExistentes.push(...r.data)
+        })
+
+        if (chamadosExistentes.length > 0) {
+          const mapaPorId = new Map<string, any[]>()
+          const mapaPorNome = new Map<string, any[]>()
+          const mapaPorCpf = new Map<string, any[]>()
+
+          const addChamadoCandidate = (map: Map<string, any[]>, key: string, ch: any) => {
+            if (!key) return
+            if (!map.has(key)) map.set(key, [])
+            map.get(key)!.push(ch)
+          }
+
+          chamadosExistentes.forEach(ch => {
+            const rawCpf = (ch.cliente_cpf || "").replace(/\D/g, "")
+            if (!rawCpf) return
+            const paddedCpf = rawCpf.padStart(11, "0")
+            const unpaddedCpf = rawCpf.replace(/^0+/, "")
+            const uId = ch.user_id ? String(ch.user_id).trim() : ""
+            const uNome = (ch.user_nome || "").trim().toLowerCase()
+            const cpfVariants = Array.from(new Set([rawCpf, paddedCpf, unpaddedCpf].filter(Boolean)))
+            cpfVariants.forEach(c => {
+              if (uId) addChamadoCandidate(mapaPorId, `${c}_${uId}`, ch)
+              if (uNome) addChamadoCandidate(mapaPorNome, `${c}_${uNome}`, ch)
+              addChamadoCandidate(mapaPorCpf, c, ch)
+            })
+          })
+
+          ticketsEnriched = ticketsEnriched.map(t => {
+            const rawCpf = (t.cliente_cpf || "").replace(/\D/g, "")
+            if (!rawCpf) return t
+            const paddedCpf = rawCpf.padStart(11, "0")
+            const unpaddedCpf = rawCpf.replace(/^0+/, "")
+            const cpfVariants = Array.from(new Set([rawCpf, paddedCpf, unpaddedCpf].filter(Boolean)))
+            const tUserId = t.user_id ? String(t.user_id).trim() : ""
+            const tUserNome = (t.user_nome || "").trim().toLowerCase()
+
+            const candidateList: any[] = []
+            for (const c of cpfVariants) {
+              if (tUserId && mapaPorId.has(`${c}_${tUserId}`)) {
+                candidateList.push(...mapaPorId.get(`${c}_${tUserId}`)!)
+              }
+              if (tUserNome && mapaPorNome.has(`${c}_${tUserNome}`)) {
+                candidateList.push(...mapaPorNome.get(`${c}_${tUserNome}`)!)
+              }
+              if (mapaPorCpf.has(c)) {
+                candidateList.push(...mapaPorCpf.get(c)!)
+              }
+            }
+            const uniqueCandidates = Array.from(new Set(candidateList))
+            let ch: any = null
+            if (uniqueCandidates.length > 0) {
+              ch = uniqueCandidates.find(c => {
+                const v = getValoresOperacaoEProducao(c)
+                return v.numProducao > 0 && v.numOperacao > 0
+              }) || uniqueCandidates.find(c => {
+                const v = getValoresOperacaoEProducao(c)
+                return v.numProducao > 0
+              }) || uniqueCandidates.find(c => {
+                const v = getValoresOperacaoEProducao(c)
+                return v.numOperacao > 0 || c.valor_operacao
+              }) || uniqueCandidates[0]
+            }
+
+            if (ch) {
+              let chValores = getValoresOperacaoEProducao(ch)
+              const chMeta = parseMetadata(ch.descricao)
+
+              if (chValores.numProducao === 0) {
+                const chConv = ch.convenio || chMeta.convenio || t.convenio || ""
+                const recoveredProd = extractConsolidatedProducao(chMeta, ch.descricao, chValores.numOperacao, [], chConv)
+                if (recoveredProd > 0) {
+                  chValores = {
+                    ...chValores,
+                    numProducao: recoveredProd,
+                    valorProducao: "R$ " + recoveredProd.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                  }
+                }
+              }
+
+              const hasChOp = chValores.numOperacao > 0 || (chValores.valorOperacao && chValores.valorOperacao !== "R$ 0,00")
+              const hasChProd = chValores.numProducao > 0 || (chValores.valorProducao && chValores.valorProducao !== "R$ 0,00")
+
+              if (hasChOp || hasChProd || ch.valor_operacao) {
+                const currentMeta = parseMetadata(t.descricao)
+                const mergedMeta: TicketMetadata = {
+                  ...currentMeta,
+                  ...(chMeta.valor_operacao_margem ? { valor_operacao_margem: chMeta.valor_operacao_margem } : {}),
+                  ...(chMeta.valor_operacao_liquida5 ? { valor_operacao_liquida5: chMeta.valor_operacao_liquida5 } : {}),
+                  ...(chMeta.valor_operacao_beneficio5 ? { valor_operacao_beneficio5: chMeta.valor_operacao_beneficio5 } : {}),
+                  ...(chMeta.valor_producao_margem ? { valor_producao_margem: chMeta.valor_producao_margem } : {}),
+                  ...(chMeta.valor_producao_liquida5 ? { valor_producao_liquida5: chMeta.valor_producao_liquida5 } : {}),
+                  ...(chMeta.valor_producao_beneficio5 ? { valor_producao_beneficio5: chMeta.valor_producao_beneficio5 } : {}),
+                  ...(chMeta.valor_producao ? { valor_producao: chMeta.valor_producao } : {}),
+                  ...(chMeta.selected_operation_type ? { selected_operation_type: chMeta.selected_operation_type } : {}),
+                  ...(chMeta.selected_operation_types ? { selected_operation_types: chMeta.selected_operation_types } : {}),
+                  ...(chMeta.tabela_margem ? { tabela_margem: chMeta.tabela_margem } : {}),
+                  ...(chMeta.tabela_liquida5 ? { tabela_liquida5: chMeta.tabela_liquida5 } : {}),
+                  ...(chMeta.tabela_beneficio5 ? { tabela_beneficio5: chMeta.tabela_beneficio5 } : {}),
+                  ...(chMeta.coeficiente_margem ? { coeficiente_margem: chMeta.coeficiente_margem } : {}),
+                  ...(chMeta.coeficiente_liquida5 ? { coeficiente_liquida5: chMeta.coeficiente_liquida5 } : {}),
+                  ...(chMeta.coeficiente_beneficio5 ? { coeficiente_beneficio5: chMeta.coeficiente_beneficio5 } : {}),
+                  ...(chMeta.produto_modalidade ? { produto_modalidade: chMeta.produto_modalidade } : {}),
+                  chamado_id: ch.id
+                }
+
+                return {
+                  ...t,
+                  chamado_valor_operacao: chValores.valorOperacao,
+                  chamado_valor_producao: chValores.valorProducao,
+                  chamado_num_operacao: chValores.numOperacao,
+                  chamado_num_producao: chValores.numProducao,
+                  chamado_label: chValores.label,
+                  chamado_color: chValores.color,
+                  chamado_id: ch.id,
+                  valor_operacao: chValores.numOperacao > 0 ? chValores.numOperacao : (ch.valor_operacao ? Number(ch.valor_operacao) : t.valor_operacao),
+                  margem: (t.margem && t.margem > 0) ? t.margem : (ch.margem || undefined),
+                  margem_liquida_5: (t.margem_liquida_5 && t.margem_liquida_5 > 0) ? t.margem_liquida_5 : (ch.margem_liquida_5 || undefined),
+                  margem_beneficio_5: (t.margem_beneficio_5 && t.margem_beneficio_5 > 0) ? t.margem_beneficio_5 : (ch.margem_beneficio_5 || undefined),
+                  descricao: stringifyWithMetadata(t.descricao || "", mergedMeta)
+                }
+              }
+            }
+            return t
+          })
+        }
+
+        // 2. Processar Concorrência de Operadores
+        concorrenciaResponses.forEach(r => {
+          if (r.data) {
+            r.data.forEach(f => {
+              const cCpf = (f.cliente_cpf || "").replace(/\D/g, "")
+              if (!cCpf) return
+              if (!mapConcorrencia[cCpf]) mapConcorrencia[cCpf] = []
+              const nome = (f.operador_nome || "").trim()
+              if (nome && !mapConcorrencia[cCpf].includes(nome)) {
+                mapConcorrencia[cCpf].push(nome)
+              }
+            })
+          }
+        })
+
+        // 3. Processar Propostas Bancárias
+        const propostasExistentes: any[] = []
+        propostasResponses.forEach(r => {
+          if (r.data) propostasExistentes.push(...r.data)
+        })
+
+        if (propostasExistentes.length > 0) {
+          ticketsEnriched = ticketsEnriched.map(t => {
+            const rawCardCpf = (t.cliente_cpf || "").replace(/\D/g, "")
+            const cCpfPadded = rawCardCpf.padStart(11, "0")
+            const cCpfUnpadded = rawCardCpf.replace(/^0+/, "")
+
+            const metaCard = parseMetadata(t.descricao)
+            const etapaCardAtual = String((t as any).etapa || metaCard.kanban_stage || t.status || "").toUpperCase()
+            const isReactivatedActive = Boolean(
+              metaCard.reativado_em &&
+              etapaCardAtual &&
+              etapaCardAtual !== "FECHADO" &&
+              etapaCardAtual !== "PERDIDO"
+            )
+
+            const matchingProp = propostasExistentes.find((p: any) => {
+              if (isReactivatedActive && !isProposalAfterReactivation(p, metaCard)) return false
+              const rawPropCpf = (p.cliente_cpf || "").replace(/\D/g, "")
+              const pCpfPadded = rawPropCpf.padStart(11, "0")
+              const pCpfUnpadded = rawPropCpf.replace(/^0+/, "")
+              const sameCpf = rawCardCpf && rawPropCpf && (
+                rawCardCpf === rawPropCpf ||
+                cCpfPadded === pCpfPadded ||
+                (cCpfUnpadded && cCpfUnpadded === pCpfUnpadded)
+              )
+              const sameLead = p.id_lead && String(p.id_lead).trim() === String(t.id).trim()
+              if (!sameCpf && !sameLead) return false
+              if (!hasProposalDigitacao(p)) return false
+              return matchesProposalUser(p, t)
+            })
+
+            const closedOtherProp = !matchingProp ? propostasExistentes.find((p: any) => {
+              if (isReactivatedActive && !isProposalAfterReactivation(p, metaCard)) return false
+              const rawPropCpf = (p.cliente_cpf || "").replace(/\D/g, "")
+              const pCpfPadded = rawPropCpf.padStart(11, "0")
+              const pCpfUnpadded = rawPropCpf.replace(/^0+/, "")
+              const sameCpf = rawCardCpf && rawPropCpf && (
+                rawCardCpf === rawPropCpf ||
+                cCpfPadded === pCpfPadded ||
+                (cCpfUnpadded && cCpfUnpadded === pCpfUnpadded)
+              )
+              const sameLead = p.id_lead && String(p.id_lead).trim() === String(t.id).trim()
+              if (!sameCpf && !sameLead) return false
+              if (matchesProposalUser(p, t)) return false
+              return hasProposalDigitacao(p)
+            }) : null
+
+            if (matchingProp) {
+              const info = {
+                ade: matchingProp.ade ? String(matchingProp.ade).trim() : undefined,
+                data_digitacao: matchingProp.data_digitacao ? String(matchingProp.data_digitacao).trim() : undefined,
+                status: matchingProp.status ? String(matchingProp.status).trim() : undefined,
+                created_at: matchingProp.created_at ? String(matchingProp.created_at).trim() : undefined
+              }
+              mapPropsByTicketId[t.id] = info
+              const meta = parseMetadata(t.descricao)
+              const inferred = inferKanbanStage(t, meta, info)
+              const isCancelled = isProposalCancelled(info.status)
+              return {
+                ...t,
+                status: inferred,
+                motivo_perda: isCancelled ? (t.motivo_perda || "Proposta cancelada pelo banco") : t.motivo_perda,
+                proposta_info: info
+              }
+            } else if (closedOtherProp) {
+              const isOtherCancelled = isProposalCancelled(closedOtherProp.status)
+              if (isOtherCancelled) {
+                const meta = parseMetadata(t.descricao)
+                const inferred = inferKanbanStage(t, meta, undefined)
+                return {
+                  ...t,
+                  status: inferred,
+                  proposta_info: undefined
+                }
+              }
+
+              const meta = parseMetadata(t.descricao)
+              const closingName = closedOtherProp.nome_corretor || closedOtherProp.corretor || closedOtherProp.estagiario_colaborador_nome || "outro operador"
+              const closingAde = closedOtherProp.ade ? String(closedOtherProp.ade).trim() : ""
+              const noteText = `Cliente já foi fechado pelo operador ${closingName}${closingAde ? ` (ADE: ${closingAde})` : ""}. Atendimento encerrado automaticamente.`
+
+              const obsHistorico = Array.isArray(meta.observacoes_historico) ? [...meta.observacoes_historico] : []
+              if (!obsHistorico.some((o: any) => String(o?.texto || "").includes(`ADE: ${closingAde}`) || String(o?.texto || "").includes("já foi fechado pelo operador"))) {
+                obsHistorico.push({
+                  texto: noteText,
+                  data: new Date().toISOString(),
+                  autor: "Sistema"
+                })
+              }
+              meta.observacoes_historico = obsHistorico
+              meta.kanban_stage = "PERDIDO"
+
+              const existingObs = t.observacoes ? String(t.observacoes).trim() : ""
+              const newObs = existingObs.includes(noteText) || (closingAde && existingObs.includes(`ADE: ${closingAde}`))
+                ? existingObs
+                : (existingObs ? `${existingObs}\n\n${noteText}` : noteText)
+
+              return {
+                ...t,
+                status: "PERDIDO" as KanbanStage,
+                motivo_perda: "Cliente já foi fechado por outro usuário",
+                observacoes: newObs,
+                descricao: JSON.stringify(meta),
+                proposta_info: undefined
+              }
+            } else {
+              const meta = parseMetadata(t.descricao)
+              if (!isReactivatedActive) {
+                const isCancelledTicket = (
+                  t.status === "PERDIDO" ||
+                  (t as any).etapa === "PERDIDO" ||
+                  meta.kanban_stage === "PERDIDO" ||
+                  isProposalCancelled(t.status) ||
+                  isProposalCancelled((t as any).etapa) ||
+                  isProposalCancelled(meta.kanban_stage) ||
+                  (Boolean(t.motivo_perda) && (t.motivo_perda.toLowerCase().includes("cancelad") || t.motivo_perda.toLowerCase().includes("banco")))
+                )
+
+                if (isCancelledTicket) {
+                  return {
+                    ...t,
+                    status: "PERDIDO" as KanbanStage,
+                    motivo_perda: t.motivo_perda || "Proposta cancelada pelo banco"
+                  }
+                }
+
+                const isAlreadyClosed = !isCancelledTicket && (
+                  t.status === "FECHADO" ||
+                  (t as any).etapa === "FECHADO" ||
+                  meta.kanban_stage === "FECHADO" ||
+                  (Boolean(meta.ade) && meta.ade !== "-") ||
+                  (Boolean(t.proposta_info?.ade) && t.proposta_info?.ade !== "-")
+                )
+
+                if (isAlreadyClosed) {
+                  return {
+                    ...t,
+                    status: "FECHADO" as KanbanStage,
+                    proposta_info: t.proposta_info || (meta.ade ? { ade: meta.ade, status: "FECHADO" } : undefined)
+                  }
+                }
+              }
+
+              const inferred = inferKanbanStage(t, meta, undefined)
+              return {
+                ...t,
+                status: inferred,
+                proposta_info: undefined
+              }
+            }
+          })
+
+          propostasExistentes.filter(hasProposalDigitacao).forEach(p => {
+            const propKey = String(p.id || `${p.cliente_cpf || ""}_${p.ade || ""}`)
+            if (syncedClosedProposalIdsRef.current.has(propKey)) return
+            syncedClosedProposalIdsRef.current.add(propKey)
+
+            const rawPropCpf = String(p.cliente_cpf || "").replace(/\D/g, "")
+            const pPadded = rawPropCpf.padStart(11, "0")
+            const pUnpadded = rawPropCpf.replace(/^0+/, "")
+            const pAde = String(p.ade || "").trim()
+            const isCancelledProp = isProposalCancelled(p.status)
+
+            const needsDbSync = ticketsEnriched.some(t => {
+              const rawCardCpf = String(t.cliente_cpf || "").replace(/\D/g, "")
+              const sameCpf = Boolean(rawPropCpf && rawCardCpf && (
+                rawCardCpf === rawPropCpf ||
+                rawCardCpf.padStart(11, "0") === pPadded ||
+                (pUnpadded && rawCardCpf.replace(/^0+/, "") === pUnpadded)
+              ))
+              const sameLead = Boolean(p.id_lead && String(p.id_lead).trim() === String(t.id).trim())
+              if (!sameCpf && !sameLead) return false
+
+              const tStage = String((t as any).etapa || t.status || "").toUpperCase()
+              const tMeta = parseMetadata(t.descricao)
+              if (
+                tStage !== "FECHADO" &&
+                tStage !== "PERDIDO" &&
+                tMeta.reativado_em &&
+                !isProposalAfterReactivation(p, tMeta)
+              ) {
+                return false
+              }
+              if (isCancelledProp) {
+                return tStage !== "PERDIDO"
+              }
+              const isClosedOrLost = tStage === "FECHADO" || tStage === "PERDIDO"
+              if (!isClosedOrLost) return true
+              if (tStage === "FECHADO" && pAde && pAde !== "-") {
+                const tAde = String(t.proposta_info?.ade || "").trim()
+                if (tAde && tAde !== pAde) return true
+              }
+              return false
+            })
+
+            if (!isKanbanReadOnly && needsDbSync) {
+              syncKanbanForClosedProposal(p)
+            }
+          })
+        }
+      } catch (fetchErr) {
+        console.warn("Aviso ao carregar dados complementares dos cartões:", fetchErr)
+      }
+    }
+
+    if (replaceAll) {
+      const nextLoadedCpfs = new Set<string>()
+      ticketsEnriched.forEach(t => {
+        const clean = String(t.cliente_cpf || "").replace(/\D/g, "")
+        if (clean) {
+          nextLoadedCpfs.add(clean)
+          nextLoadedCpfs.add(clean.padStart(11, "0"))
+          const unpadded = clean.replace(/^0+/, "")
+          if (unpadded) nextLoadedCpfs.add(unpadded)
+        }
+      })
+      loadedCpfsRef.current = nextLoadedCpfs
+      setConcorrenciaPorCpf(mapConcorrencia)
+      setPropostasPorCpf(mapPropsByTicketId)
+    } else {
+      ticketsEnriched.forEach(t => {
+        const clean = String(t.cliente_cpf || "").replace(/\D/g, "")
+        if (clean) {
+          loadedCpfsRef.current.add(clean)
+          loadedCpfsRef.current.add(clean.padStart(11, "0"))
+          const unpadded = clean.replace(/^0+/, "")
+          if (unpadded) loadedCpfsRef.current.add(unpadded)
+        }
+      })
+      if (Object.keys(mapConcorrencia).length > 0 || cpfsDosCartoes.length > 0) {
+        setConcorrenciaPorCpf(prev => {
+          const next = { ...prev }
+          cpfsDosCartoes.forEach(c => {
+            if (mapConcorrencia[c]) next[c] = mapConcorrencia[c]
+            else delete next[c]
+          })
+          return { ...next, ...mapConcorrencia }
+        })
+      }
+      if (ticketsEnriched.length > 0) {
+        setPropostasPorCpf(prev => {
+          const next = { ...prev }
+          ticketsEnriched.forEach(t => {
+            if (mapPropsByTicketId[t.id]) next[t.id] = mapPropsByTicketId[t.id]
+            else delete next[t.id]
+          })
+          return next
+        })
+      }
+    }
+
+    return ticketsEnriched
+  }, [chunkArrayHelper, isKanbanReadOnly])
+
+  const applyVisibilityFilterToQuery = useCallback((query: any, myEstagiariosIdsList: string[]) => {
+    if (!isGestor && user) {
+      if (isThiagoMelloUser) {
+        return query.or(`operador_id.eq.${user.id},operador_nome.ilike.%${perfil?.nome || user.email}%`)
+      }
+      if (userRole === "Estágio" || userRole === "Estagio") {
+        return query.or(`operador_id.eq.${user.id},operador_nome.ilike.%${perfil?.nome || user.email}%`)
+      }
+      if (userRole === "Corretor") {
+        if (myEstagiariosIdsList.length > 0) {
+          return query.or(`operador_id.in.(${[user.id, ...myEstagiariosIdsList].join(",")}),operador_nome.ilike.%${perfil?.nome || user.email}%`)
+        }
+        return query.or(`operador_id.eq.${user.id},operador_nome.ilike.%${perfil?.nome || user.email}%`)
+      }
+      return query.or(`operador_id.eq.${user.id},operador_nome.ilike.%${perfil?.nome || user.email}%`)
+    }
+    return query
+  }, [isGestor, user, isThiagoMelloUser, perfil?.nome, userRole])
 
   // Carregar Fichas do Supabase (Apenas registros da tabela kanban_fichas)
   const fetchChamados = useCallback(async (silent = false) => {
@@ -2887,39 +3547,7 @@ export default function KanbanPage() {
       setIsRefreshing(true)
     }
     try {
-      // Helper para fatiar listas em chunks seguros evitando URLs extensas no Supabase
-      const chunkArray = <T,>(arr: T[], size: number): T[][] => {
-        const res: T[][] = []
-        for (let i = 0; i < arr.length; i += size) {
-          res.push(arr.slice(i, i + size))
-        }
-        return res
-      }
-
-      // Regras de visibilidade pré-resolvidas (com cache de 5 minutos para evitar repetir /api/usuarios):
-      // - Estágio visualiza SOMENTE os seus próprios atendimentos;
-      // - Corretor visualiza os seus próprios atendimentos e os atendimentos de seus estagiários apadrinhados;
-      // - Gestores visualizam os atendimentos de todos.
-      let myEstagiariosIdsList: string[] = []
-      if (!isGestor && user && userRole === "Corretor") {
-        const cachedEst = estagiariosCacheRef.current
-        if (cachedEst && cachedEst.userId === user.id && (Date.now() - cachedEst.fetchedAt < 300000)) {
-          myEstagiariosIdsList = cachedEst.ids
-        } else {
-          try {
-            const res = await fetch("/api/usuarios")
-            if (res.ok) {
-              const allUsers = await res.json()
-              myEstagiariosIdsList = allUsers
-                .filter((u: { padrinho_id: string }) => u.padrinho_id === user.id)
-                .map((u: { id: string }) => u.id)
-            }
-          } catch {
-            // ignore
-          }
-          estagiariosCacheRef.current = { userId: user.id, ids: myEstagiariosIdsList, fetchedAt: Date.now() }
-        }
-      }
+      const myEstagiariosIdsList = await getEstagiariosIdsForCurrentUser()
 
       // Consulta paginada em blocos de 1000 para contornar o limite nativo de max-rows do Supabase/PostgREST e carregar 100% dos registros
       const PAGE_SIZE = 1000
@@ -2927,31 +3555,36 @@ export default function KanbanPage() {
       let from = 0
       let hasMore = true
 
+      const KANBAN_FICHAS_SELECT_COLUMNS =
+        "id, etapa, motivo_perda, metadata, cliente_nome, cliente_cpf, cliente_telefone, historico_movimentacoes, origem, telefones_contatados, telefone_empresa, margem_disponivel, valor_solicitado, convenio, equipe, observacoes, operador_id, operador_nome, created_at, updated_at"
+
+      let activeKanbanCols = KANBAN_FICHAS_SELECT_COLUMNS
+
       while (hasMore) {
         let query = supabase
           .from("kanban_fichas")
-          .select("*")
+          .select(activeKanbanCols)
           .order("updated_at", { ascending: false })
           .order("id", { ascending: false })
           .range(from, from + PAGE_SIZE - 1)
 
-        if (!isGestor && user) {
-          if (isThiagoMelloUser) {
-            query = query.or(`operador_id.eq.${user.id},operador_nome.ilike.%${perfil?.nome || user.email}%`)
-          } else if (userRole === "Estágio" || userRole === "Estagio") {
-            query = query.or(`operador_id.eq.${user.id},operador_nome.ilike.%${perfil?.nome || user.email}%`)
-          } else if (userRole === "Corretor") {
-            if (myEstagiariosIdsList.length > 0) {
-              query = query.or(`operador_id.in.(${[user.id, ...myEstagiariosIdsList].join(",")}),operador_nome.ilike.%${perfil?.nome || user.email}%`)
-            } else {
-              query = query.or(`operador_id.eq.${user.id},operador_nome.ilike.%${perfil?.nome || user.email}%`)
-            }
-          } else {
-            query = query.or(`operador_id.eq.${user.id},operador_nome.ilike.%${perfil?.nome || user.email}%`)
-          }
+        query = applyVisibilityFilterToQuery(query, myEstagiariosIdsList)
+
+        let { data, error } = await query
+        if (error && activeKanbanCols !== "*" && (error.code === "42703" || error.code === "PGRST204" || String(error.message || "").includes("does not exist"))) {
+          activeKanbanCols = "*"
+          let fallbackQuery = supabase
+            .from("kanban_fichas")
+            .select("*")
+            .order("updated_at", { ascending: false })
+            .order("id", { ascending: false })
+            .range(from, from + PAGE_SIZE - 1)
+          fallbackQuery = applyVisibilityFilterToQuery(fallbackQuery, myEstagiariosIdsList)
+          const fallbackRes = await fallbackQuery
+          data = fallbackRes.data
+          error = fallbackRes.error
         }
 
-        const { data, error } = await query
         if (error) {
           console.error("Erro ao consultar kanban_fichas:", error)
           if (!silent && allFichas.length === 0) setTickets([])
@@ -2970,586 +3603,27 @@ export default function KanbanPage() {
         }
       }
 
-      // Deduplicar fichas por ID para garantir integridade caso haja deslocamento entre blocos de paginação
+      // Deduplicar fichas por ID e calcular cursor máximo de updated_at para sync delta futuro
       const seenFichaIds = new Set<string>()
       const uniqueFichas: any[] = []
+      let maxServerTs = 0
       for (const f of allFichas) {
         const sId = String(f.id)
         if (!seenFichaIds.has(sId)) {
           seenFichaIds.add(sId)
           uniqueFichas.push(f)
+          const ts = Date.parse(f.updated_at || f.created_at || "")
+          if (!isNaN(ts) && ts > maxServerTs) maxServerTs = ts
         }
       }
 
-      // Normalizar registros vindos da tabela kanban_fichas para o formato TicketItem
-      const formatted: TicketItem[] = uniqueFichas.map((f: any) => {
-        const meta: TicketMetadata = (f.metadata && typeof f.metadata === "object") ? f.metadata : {}
-        const isDrawer = (f.etapa === "PERDIDO" || !f.etapa) && (
-          f.motivo_perda === "Não Existe Whatsapp" || 
-          f.motivo_perda === "Whatsapp Divergente" ||
-          (Boolean(meta.tabulacao_whatsapp) && (!f.motivo_perda || f.motivo_perda === "Não Existe Whatsapp" || f.motivo_perda === "Whatsapp Divergente"))
-        )
-        const drawerStatus = (meta.tabulacao_whatsapp === "WHATSAPP_DIVERGENTE" || f.motivo_perda === "Whatsapp Divergente")
-          ? "WHATSAPP DIVERGENTE"
-          : "NÃO EXISTE WHATSAPP"
+      lastKanbanSyncIsoRef.current = maxServerTs > 0
+        ? new Date(maxServerTs - 30_000).toISOString()
+        : null
 
-        const fEtapa = f.etapa === "EM ABORDAGEM" ? "EM RETOMADA" : f.etapa
-        meta.kanban_stage = isDrawer ? drawerStatus : (fEtapa || (meta.kanban_stage === "EM ABORDAGEM" ? "EM RETOMADA" : meta.kanban_stage) || "EM RETOMADA")
-        meta.proxima_acao = meta.proxima_acao || "Iniciar régua de retomada"
-        meta.vencimento_acao = meta.vencimento_acao || new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
-        meta.prioridade = meta.prioridade || "NORMAL"
-
-        const rawPhones = [
-          f.cliente_telefone,
-          f.cliente_telefone_2,
-          f.cliente_telefone_3,
-          meta.cliente_telefone,
-          meta.cliente_telefone_2,
-          meta.cliente_telefone_3,
-          ...(Array.isArray(meta.telefones) ? meta.telefones.map((t: any) => typeof t === "string" ? t : t?.numero) : [])
-        ].filter(Boolean) as string[]
-        const uniquePhones = Array.from(new Set(rawPhones.map(p => p.trim()).filter(Boolean)))
-
-        const rawMov = f.historico_movimentacoes
-        const historicoMov: Array<{
-          data: string
-          etapa_anterior?: string
-          etapa_nova?: string
-          autor?: string
-          motivo?: string
-        }> = Array.isArray(rawMov)
-          ? rawMov
-          : (typeof rawMov === "string" ? (() => { try { const p = JSON.parse(rawMov); return Array.isArray(p) ? p : [] } catch { return [] } })() : (Array.isArray(meta.historico_kanban) ? meta.historico_kanban : []))
-
-        if (!meta.historico_kanban && historicoMov.length > 0) {
-          meta.historico_kanban = historicoMov
-        }
-
-        return {
-          id: String(f.id),
-          status: isDrawer ? drawerStatus : (fEtapa || "EM RETOMADA"),
-          origem: f.origem || (meta as any).origem || "Não informada",
-          cliente_nome: f.cliente_nome || "Cliente sem Nome",
-          cliente_cpf: f.cliente_cpf || "",
-          cliente_telefone: uniquePhones[0] || f.cliente_telefone || "",
-          cliente_telefone_2: uniquePhones[1] || f.cliente_telefone_2 || undefined,
-          cliente_telefone_3: uniquePhones[2] || f.cliente_telefone_3 || undefined,
-          telefones: uniquePhones,
-          telefones_selecionados: Array.isArray(f.telefones_contatados)
-            ? f.telefones_contatados
-            : (Array.isArray(f.telefones_selecionados) 
-                ? f.telefones_selecionados 
-                : (Array.isArray(meta.telefones_selecionados) ? meta.telefones_selecionados : undefined)),
-          telefone_empresa: f.telefone_empresa || meta.telefone_empresa || undefined,
-          margem: (f.margem_disponivel !== null && f.margem_disponivel !== undefined) ? Number(f.margem_disponivel) : (meta.margem ? parseValorToNumber(meta.margem) : undefined),
-          valor_operacao: (f.valor_solicitado !== null && f.valor_solicitado !== undefined) ? Number(f.valor_solicitado) : (meta.valor_operacao ? parseValorToNumber(meta.valor_operacao) : undefined),
-          convenio: f.convenio || meta.convenio || undefined,
-          equipe: f.equipe || undefined,
-          descricao: stringifyWithMetadata(f.observacoes || "", meta),
-          user_id: f.operador_id || meta.user_id || "",
-          user_nome: f.operador_nome || meta.user_nome || undefined,
-          user_avatar: meta.user_avatar || undefined,
-          created_at: f.created_at || new Date().toISOString(),
-          updated_at: f.updated_at || new Date().toISOString(),
-          source_table: "kanban_fichas",
-          historico_movimentacoes: historicoMov
-        }
-      })
-      // Filtro de segurança: Estagiário vê seus próprios atendimentos; Corretor vê os seus e os de estagiários apadrinhados
-      let ticketsFinal = formatted
-      if (!isGestor && user) {
-        if (isThiagoMelloUser) {
-          ticketsFinal = formatted.filter(t => {
-            const meta = parseMetadata(t.descricao)
-            return isThiagoTicket(t, meta)
-          })
-        } else {
-          const uId = String(user.id).trim().toLowerCase()
-          const uNome = (perfil?.nome || user.email || "").trim().toLowerCase()
-          const isEstagiarioUser = userRole === "Estágio" || userRole === "Estagio"
-          const allowedIds = isEstagiarioUser ? [uId] : [uId, ...myEstagiariosIdsList.map(id => String(id).trim().toLowerCase())]
-
-          ticketsFinal = formatted.filter(t => {
-            const meta = parseMetadata(t.descricao)
-            if (!canViewThiagoTickets && isThiagoTicket(t, meta)) return false
-
-            const tUserId = String(t.user_id || "").trim().toLowerCase()
-            const tUserNome = String(t.user_nome || "").trim().toLowerCase()
-            const metaCorretorId = String((meta as any).corretor_id || "").trim().toLowerCase()
-            const metaOperadorId = String((meta as any).operador_id || "").trim().toLowerCase()
-            const metaPadrinhoId = String((meta as any).padrinho_id || "").trim().toLowerCase()
-            const metaUserNome = String((meta as any).user_nome || (meta as any).operador_nome || (meta as any).corretor_nome || "").trim().toLowerCase()
-
-            const isOwn = (
-              (tUserId && tUserId === uId) ||
-              (metaCorretorId && metaCorretorId === uId) ||
-              (metaOperadorId && metaOperadorId === uId) ||
-              (uNome && tUserNome && (tUserNome === uNome || tUserNome.includes(uNome) || uNome.includes(tUserNome))) ||
-              (uNome && metaUserNome && (metaUserNome === uNome || metaUserNome.includes(uNome) || uNome.includes(metaUserNome)))
-            )
-            if (isOwn) return true
-
-            // Corretores também visualizam atendimentos de seus estagiários apadrinhados
-            if (!isEstagiarioUser) {
-              const isEstagiarioApadrinhado = (
-                (tUserId && allowedIds.includes(tUserId)) ||
-                (metaOperadorId && allowedIds.includes(metaOperadorId)) ||
-                (metaPadrinhoId && metaPadrinhoId === uId) ||
-                (metaCorretorId && metaCorretorId === uId) ||
-                (meta.enviado_para_corretor === true && (meta.corretor_id === user.id || meta.corretor_nome === perfil?.nome))
-              )
-              if (isEstagiarioApadrinhado) return true
-            }
-
-            return false
-          })
-        }
-      }
-
-      // Regra de privacidade de Thiago Mello Couto:
-      // Apenas Administrador, Desenvolvedor e Operacional podem visualizar os atendimentos do Thiago Mello Couto.
-      // Supervisão, Monitoramento, Recursos Humanos e qualquer outro Corretor/Estagiário NÃO podem visualizá-lo.
-      if (!canViewThiagoTickets) {
-        ticketsFinal = ticketsFinal.filter(t => !isThiagoTicket(t))
-      }
-
-      // Sincronização e enriquecimento de dados apenas dos cartões visíveis ao perfil (com concorrência controlada)
-      let ticketsEnriched = [...ticketsFinal]
-      const cpfsDosCartoes = Array.from(new Set(
-        ticketsFinal.map(t => (t.cliente_cpf || "").replace(/\D/g, "")).filter(Boolean)
-      ))
-
-      const allCpfVariants = new Set<string>()
-      cpfsDosCartoes.forEach(c => {
-        allCpfVariants.add(c)
-        allCpfVariants.add(c.padStart(11, "0"))
-        allCpfVariants.add(c.replace(/^0+/, ""))
-      })
-      const cpfs = Array.from(allCpfVariants).filter(Boolean)
-
-      let mapPropsByTicketId: Record<string, { ade?: string; data_digitacao?: string; status?: string }> = {}
-      let mapConcorrencia: Record<string, string[]> = {}
-
-      if (cpfsDosCartoes.length > 0 || cpfs.length > 0) {
-        try {
-          const cpfChunksChamados = chunkArray(cpfsDosCartoes, 150)
-          const cpfChunksAll = chunkArray(cpfs, 150)
-
-          const runWithLimit = async <T,>(tasks: Array<() => Promise<T>>, limit = 3): Promise<T[]> => {
-            const results: T[] = []
-            for (let i = 0; i < tasks.length; i += limit) {
-              const batch = tasks.slice(i, i + limit).map(fn => fn())
-              results.push(...await Promise.all(batch))
-            }
-            return results
-          }
-
-          const [chamadosResponses, concorrenciaResponses, propostasResponses] = await Promise.all([
-            runWithLimit(
-              cpfChunksChamados.map(chunk => async () =>
-                await supabase
-                  .from("chamados")
-                  .select("id, cliente_cpf, user_id, user_nome, margem, margem_liquida_5, margem_beneficio_5, valor_operacao, descricao, convenio, created_at, status")
-                  .in("cliente_cpf", chunk)
-                  .order("created_at", { ascending: false })
-              ),
-              3
-            ),
-            runWithLimit(
-              cpfChunksAll.map(chunk => async () =>
-                await supabase
-                  .from("kanban_fichas")
-                  .select("cliente_cpf, operador_nome, etapa")
-                  .in("cliente_cpf", chunk)
-                  .neq("etapa", "PERDIDO")
-              ),
-              3
-            ),
-            runWithLimit(
-              cpfChunksAll.map(chunk => async () =>
-                await supabase
-                  .from("propostas")
-                  .select("id, id_lead, cliente_cpf, ade, data_digitacao, status, corretor_id, corretor, estagiario_colaborador_id, estagiario_colaborador_nome, created_at")
-                  .in("cliente_cpf", chunk)
-                  .order("updated_at", { ascending: false })
-              ),
-              3
-            )
-          ])
-
-          // 1. Processar Chamados Existentes
-          const chamadosExistentes: any[] = []
-          chamadosResponses.forEach(r => {
-            if (r.data) chamadosExistentes.push(...r.data)
-          })
-
-          if (chamadosExistentes.length > 0) {
-            const mapaPorId = new Map<string, any[]>()
-            const mapaPorNome = new Map<string, any[]>()
-            const mapaPorCpf = new Map<string, any[]>()
-
-            const addChamadoCandidate = (map: Map<string, any[]>, key: string, ch: any) => {
-              if (!key) return
-              if (!map.has(key)) map.set(key, [])
-              map.get(key)!.push(ch)
-            }
-
-            chamadosExistentes.forEach(ch => {
-              const rawCpf = (ch.cliente_cpf || "").replace(/\D/g, "")
-              if (!rawCpf) return
-              const paddedCpf = rawCpf.padStart(11, "0")
-              const unpaddedCpf = rawCpf.replace(/^0+/, "")
-              const uId = ch.user_id ? String(ch.user_id).trim() : ""
-              const uNome = (ch.user_nome || "").trim().toLowerCase()
-              const cpfVariants = Array.from(new Set([rawCpf, paddedCpf, unpaddedCpf].filter(Boolean)))
-              cpfVariants.forEach(c => {
-                if (uId) addChamadoCandidate(mapaPorId, `${c}_${uId}`, ch)
-                if (uNome) addChamadoCandidate(mapaPorNome, `${c}_${uNome}`, ch)
-                addChamadoCandidate(mapaPorCpf, c, ch)
-              })
-            })
-
-            ticketsEnriched = ticketsEnriched.map(t => {
-              const rawCpf = (t.cliente_cpf || "").replace(/\D/g, "")
-              if (!rawCpf) return t
-              const paddedCpf = rawCpf.padStart(11, "0")
-              const unpaddedCpf = rawCpf.replace(/^0+/, "")
-              const cpfVariants = Array.from(new Set([rawCpf, paddedCpf, unpaddedCpf].filter(Boolean)))
-              const tUserId = t.user_id ? String(t.user_id).trim() : ""
-              const tUserNome = (t.user_nome || "").trim().toLowerCase()
-
-              let candidateList: any[] = []
-              for (const c of cpfVariants) {
-                if (tUserId && mapaPorId.has(`${c}_${tUserId}`)) {
-                  candidateList.push(...mapaPorId.get(`${c}_${tUserId}`)!)
-                }
-                if (tUserNome && mapaPorNome.has(`${c}_${tUserNome}`)) {
-                  candidateList.push(...mapaPorNome.get(`${c}_${tUserNome}`)!)
-                }
-                if (mapaPorCpf.has(c)) {
-                  candidateList.push(...mapaPorCpf.get(c)!)
-                }
-              }
-              const uniqueCandidates = Array.from(new Set(candidateList))
-              let ch: any = null
-              if (uniqueCandidates.length > 0) {
-                ch = uniqueCandidates.find(c => {
-                  const v = getValoresOperacaoEProducao(c)
-                  return v.numProducao > 0 && v.numOperacao > 0
-                }) || uniqueCandidates.find(c => {
-                  const v = getValoresOperacaoEProducao(c)
-                  return v.numProducao > 0
-                }) || uniqueCandidates.find(c => {
-                  const v = getValoresOperacaoEProducao(c)
-                  return v.numOperacao > 0 || c.valor_operacao
-                }) || uniqueCandidates[0]
-              }
-
-              if (ch) {
-                let chValores = getValoresOperacaoEProducao(ch)
-                const chMeta = parseMetadata(ch.descricao)
-
-                if (chValores.numProducao === 0) {
-                  const chConv = ch.convenio || chMeta.convenio || t.convenio || "";
-                  const recoveredProd = extractConsolidatedProducao(chMeta, ch.descricao, chValores.numOperacao, [], chConv);
-                  if (recoveredProd > 0) {
-                    chValores = {
-                      ...chValores,
-                      numProducao: recoveredProd,
-                      valorProducao: "R$ " + recoveredProd.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                    }
-                  }
-                }
-
-                const hasChOp = chValores.numOperacao > 0 || (chValores.valorOperacao && chValores.valorOperacao !== "R$ 0,00")
-                const hasChProd = chValores.numProducao > 0 || (chValores.valorProducao && chValores.valorProducao !== "R$ 0,00")
-
-                if (hasChOp || hasChProd || ch.valor_operacao) {
-                  const currentMeta = parseMetadata(t.descricao)
-                  const mergedMeta: TicketMetadata = {
-                    ...currentMeta,
-                    ...(chMeta.valor_operacao_margem ? { valor_operacao_margem: chMeta.valor_operacao_margem } : {}),
-                    ...(chMeta.valor_operacao_liquida5 ? { valor_operacao_liquida5: chMeta.valor_operacao_liquida5 } : {}),
-                    ...(chMeta.valor_operacao_beneficio5 ? { valor_operacao_beneficio5: chMeta.valor_operacao_beneficio5 } : {}),
-                    ...(chMeta.valor_producao_margem ? { valor_producao_margem: chMeta.valor_producao_margem } : {}),
-                    ...(chMeta.valor_producao_liquida5 ? { valor_producao_liquida5: chMeta.valor_producao_liquida5 } : {}),
-                    ...(chMeta.valor_producao_beneficio5 ? { valor_producao_beneficio5: chMeta.valor_producao_beneficio5 } : {}),
-                    ...(chMeta.valor_producao ? { valor_producao: chMeta.valor_producao } : {}),
-                    ...(chMeta.selected_operation_type ? { selected_operation_type: chMeta.selected_operation_type } : {}),
-                    ...(chMeta.selected_operation_types ? { selected_operation_types: chMeta.selected_operation_types } : {}),
-                    ...(chMeta.tabela_margem ? { tabela_margem: chMeta.tabela_margem } : {}),
-                    ...(chMeta.tabela_liquida5 ? { tabela_liquida5: chMeta.tabela_liquida5 } : {}),
-                    ...(chMeta.tabela_beneficio5 ? { tabela_beneficio5: chMeta.tabela_beneficio5 } : {}),
-                    ...(chMeta.coeficiente_margem ? { coeficiente_margem: chMeta.coeficiente_margem } : {}),
-                    ...(chMeta.coeficiente_liquida5 ? { coeficiente_liquida5: chMeta.coeficiente_liquida5 } : {}),
-                    ...(chMeta.coeficiente_beneficio5 ? { coeficiente_beneficio5: chMeta.coeficiente_beneficio5 } : {}),
-                    ...(chMeta.produto_modalidade ? { produto_modalidade: chMeta.produto_modalidade } : {}),
-                    chamado_id: ch.id
-                  }
-
-                  return {
-                    ...t,
-                    chamado_valor_operacao: chValores.valorOperacao,
-                    chamado_valor_producao: chValores.valorProducao,
-                    chamado_num_operacao: chValores.numOperacao,
-                    chamado_num_producao: chValores.numProducao,
-                    chamado_label: chValores.label,
-                    chamado_color: chValores.color,
-                    chamado_id: ch.id,
-                    valor_operacao: chValores.numOperacao > 0 ? chValores.numOperacao : (ch.valor_operacao ? Number(ch.valor_operacao) : t.valor_operacao),
-                    margem: (t.margem && t.margem > 0) ? t.margem : (ch.margem || undefined),
-                    margem_liquida_5: (t.margem_liquida_5 && t.margem_liquida_5 > 0) ? t.margem_liquida_5 : (ch.margem_liquida_5 || undefined),
-                    margem_beneficio_5: (t.margem_beneficio_5 && t.margem_beneficio_5 > 0) ? t.margem_beneficio_5 : (ch.margem_beneficio_5 || undefined),
-                    descricao: stringifyWithMetadata(t.descricao || "", mergedMeta)
-                  }
-                }
-              }
-              return t
-            })
-          }
-
-          // 2. Processar Concorrência de Operadores
-          concorrenciaResponses.forEach(r => {
-            if (r.data) {
-              r.data.forEach(f => {
-                const cCpf = (f.cliente_cpf || "").replace(/\D/g, "")
-                if (!cCpf) return
-                if (!mapConcorrencia[cCpf]) mapConcorrencia[cCpf] = []
-                const nome = (f.operador_nome || "").trim()
-                if (nome && !mapConcorrencia[cCpf].includes(nome)) {
-                  mapConcorrencia[cCpf].push(nome)
-                }
-              })
-            }
-          })
-
-          // 3. Processar Propostas Bancárias
-          const propostasExistentes: any[] = []
-          propostasResponses.forEach(r => {
-            if (r.data) propostasExistentes.push(...r.data)
-          })
-
-          if (propostasExistentes.length > 0) {
-            ticketsEnriched = ticketsEnriched.map(t => {
-              const rawCardCpf = (t.cliente_cpf || "").replace(/\D/g, "")
-              const cCpfPadded = rawCardCpf.padStart(11, "0")
-              const cCpfUnpadded = rawCardCpf.replace(/^0+/, "")
-
-              const metaCard = parseMetadata(t.descricao)
-              const etapaCardAtual = String((t as any).etapa || metaCard.kanban_stage || t.status || "").toUpperCase()
-              const isReactivatedActive = Boolean(
-                metaCard.reativado_em &&
-                etapaCardAtual &&
-                etapaCardAtual !== "FECHADO" &&
-                etapaCardAtual !== "PERDIDO"
-              )
-
-              const matchingProp = propostasExistentes.find((p: any) => {
-                if (isReactivatedActive && !isProposalAfterReactivation(p, metaCard)) return false
-                const rawPropCpf = (p.cliente_cpf || "").replace(/\D/g, "")
-                const pCpfPadded = rawPropCpf.padStart(11, "0")
-                const pCpfUnpadded = rawPropCpf.replace(/^0+/, "")
-                const sameCpf = rawCardCpf && rawPropCpf && (
-                  rawCardCpf === rawPropCpf ||
-                  cCpfPadded === pCpfPadded ||
-                  (cCpfUnpadded && cCpfUnpadded === pCpfUnpadded)
-                )
-                const sameLead = p.id_lead && String(p.id_lead).trim() === String(t.id).trim()
-                if (!sameCpf && !sameLead) return false
-                if (!hasProposalDigitacao(p)) return false
-                return matchesProposalUser(p, t)
-              })
-
-              const closedOtherProp = !matchingProp ? propostasExistentes.find((p: any) => {
-                if (isReactivatedActive && !isProposalAfterReactivation(p, metaCard)) return false
-                const rawPropCpf = (p.cliente_cpf || "").replace(/\D/g, "")
-                const pCpfPadded = rawPropCpf.padStart(11, "0")
-                const pCpfUnpadded = rawPropCpf.replace(/^0+/, "")
-                const sameCpf = rawCardCpf && rawPropCpf && (
-                  rawCardCpf === rawPropCpf ||
-                  cCpfPadded === pCpfPadded ||
-                  (cCpfUnpadded && cCpfUnpadded === pCpfUnpadded)
-                )
-                const sameLead = p.id_lead && String(p.id_lead).trim() === String(t.id).trim()
-                if (!sameCpf && !sameLead) return false
-                if (matchesProposalUser(p, t)) return false
-                return hasProposalDigitacao(p)
-              }) : null
-
-              if (matchingProp) {
-                const info = {
-                  ade: matchingProp.ade ? String(matchingProp.ade).trim() : undefined,
-                  data_digitacao: matchingProp.data_digitacao ? String(matchingProp.data_digitacao).trim() : undefined,
-                  status: matchingProp.status ? String(matchingProp.status).trim() : undefined,
-                  created_at: matchingProp.created_at ? String(matchingProp.created_at).trim() : undefined
-                }
-                mapPropsByTicketId[t.id] = info
-                const meta = parseMetadata(t.descricao)
-                const inferred = inferKanbanStage(t, meta, info)
-                const isCancelled = isProposalCancelled(info.status)
-                return {
-                  ...t,
-                  status: inferred,
-                  motivo_perda: isCancelled ? (t.motivo_perda || "Proposta cancelada pelo banco") : t.motivo_perda,
-                  proposta_info: info
-                }
-              } else if (closedOtherProp) {
-                const isOtherCancelled = isProposalCancelled(closedOtherProp.status)
-                if (isOtherCancelled) {
-                  const meta = parseMetadata(t.descricao)
-                  const inferred = inferKanbanStage(t, meta, undefined)
-                  return {
-                    ...t,
-                    status: inferred,
-                    proposta_info: undefined
-                  }
-                }
-
-                const meta = parseMetadata(t.descricao)
-                const closingName = closedOtherProp.nome_corretor || closedOtherProp.corretor || closedOtherProp.estagiario_colaborador_nome || "outro operador"
-                const closingAde = closedOtherProp.ade ? String(closedOtherProp.ade).trim() : ""
-                const noteText = `Cliente já foi fechado pelo operador ${closingName}${closingAde ? ` (ADE: ${closingAde})` : ""}. Atendimento encerrado automaticamente.`
-
-                const obsHistorico = Array.isArray(meta.observacoes_historico) ? [...meta.observacoes_historico] : []
-                if (!obsHistorico.some((o: any) => String(o?.texto || "").includes(`ADE: ${closingAde}`) || String(o?.texto || "").includes("já foi fechado pelo operador"))) {
-                  obsHistorico.push({
-                    texto: noteText,
-                    data: new Date().toISOString(),
-                    autor: "Sistema"
-                  })
-                }
-                meta.observacoes_historico = obsHistorico
-                meta.kanban_stage = "PERDIDO"
-
-                const existingObs = t.observacoes ? String(t.observacoes).trim() : ""
-                const newObs = existingObs.includes(noteText) || (closingAde && existingObs.includes(`ADE: ${closingAde}`))
-                  ? existingObs
-                  : (existingObs ? `${existingObs}\n\n${noteText}` : noteText)
-
-                return {
-                  ...t,
-                  status: "PERDIDO" as KanbanStage,
-                  motivo_perda: "Cliente já foi fechado por outro usuário",
-                  observacoes: newObs,
-                  descricao: JSON.stringify(meta),
-                  proposta_info: undefined
-                }
-              } else {
-                const meta = parseMetadata(t.descricao)
-                if (!isReactivatedActive) {
-                  const isCancelledTicket = (
-                    t.status === "PERDIDO" ||
-                    (t as any).etapa === "PERDIDO" ||
-                    meta.kanban_stage === "PERDIDO" ||
-                    isProposalCancelled(t.status) ||
-                    isProposalCancelled((t as any).etapa) ||
-                    isProposalCancelled(meta.kanban_stage) ||
-                    (Boolean(t.motivo_perda) && (t.motivo_perda.toLowerCase().includes("cancelad") || t.motivo_perda.toLowerCase().includes("banco")))
-                  )
-
-                  if (isCancelledTicket) {
-                    return {
-                      ...t,
-                      status: "PERDIDO" as KanbanStage,
-                      motivo_perda: t.motivo_perda || "Proposta cancelada pelo banco"
-                    }
-                  }
-
-                  const isAlreadyClosed = !isCancelledTicket && (
-                    t.status === "FECHADO" || 
-                    (t as any).etapa === "FECHADO" || 
-                    meta.kanban_stage === "FECHADO" ||
-                    (Boolean(meta.ade) && meta.ade !== "-") ||
-                    (Boolean(t.proposta_info?.ade) && t.proposta_info?.ade !== "-")
-                  )
-
-                  if (isAlreadyClosed) {
-                    return {
-                      ...t,
-                      status: "FECHADO" as KanbanStage,
-                      proposta_info: t.proposta_info || (meta.ade ? { ade: meta.ade, status: "FECHADO" } : undefined)
-                    }
-                  }
-                }
-
-                const inferred = inferKanbanStage(t, meta, undefined)
-                return {
-                  ...t,
-                  status: inferred,
-                  proposta_info: undefined
-                }
-              }
-            })
-
-            // Sincroniza fichas fechadas no banco apenas uma vez por proposta nesta sessão
-            // e somente quando ainda houver alguma ficha correspondente fora do estado esperado
-            propostasExistentes.filter(hasProposalDigitacao).forEach(p => {
-              const propKey = String(p.id || `${p.cliente_cpf || ""}_${p.ade || ""}`)
-              if (syncedClosedProposalIdsRef.current.has(propKey)) return
-              syncedClosedProposalIdsRef.current.add(propKey)
-
-              const rawPropCpf = String(p.cliente_cpf || "").replace(/\D/g, "")
-              const pPadded = rawPropCpf.padStart(11, "0")
-              const pUnpadded = rawPropCpf.replace(/^0+/, "")
-              const pAde = String(p.ade || "").trim()
-              const isCancelledProp = isProposalCancelled(p.status)
-
-              const needsDbSync = ticketsEnriched.some(t => {
-                const rawCardCpf = String(t.cliente_cpf || "").replace(/\D/g, "")
-                const sameCpf = Boolean(rawPropCpf && rawCardCpf && (
-                  rawCardCpf === rawPropCpf ||
-                  rawCardCpf.padStart(11, "0") === pPadded ||
-                  (pUnpadded && rawCardCpf.replace(/^0+/, "") === pUnpadded)
-                ))
-                const sameLead = Boolean(p.id_lead && String(p.id_lead).trim() === String(t.id).trim())
-                if (!sameCpf && !sameLead) return false
-
-                const tStage = String((t as any).etapa || t.status || "").toUpperCase()
-                const tMeta = parseMetadata(t.descricao)
-                if (
-                  tStage !== "FECHADO" &&
-                  tStage !== "PERDIDO" &&
-                  tMeta.reativado_em &&
-                  !isProposalAfterReactivation(p, tMeta)
-                ) {
-                  return false
-                }
-                if (isCancelledProp) {
-                  return tStage !== "PERDIDO"
-                }
-                const isClosedOrLost = tStage === "FECHADO" || tStage === "PERDIDO"
-                if (!isClosedOrLost) return true
-                if (tStage === "FECHADO" && pAde && pAde !== "-") {
-                  const tAde = String(t.proposta_info?.ade || "").trim()
-                  if (tAde && tAde !== pAde) return true
-                }
-                return false
-              })
-
-              if (!isKanbanReadOnly && needsDbSync) {
-                syncKanbanForClosedProposal(p)
-              }
-            })
-          }
-        } catch (fetchErr) {
-          console.warn("Aviso ao carregar dados complementares dos cartões:", fetchErr)
-        }
-      }
-
-      const nextLoadedCpfs = new Set<string>()
-      ticketsEnriched.forEach(t => {
-        const clean = String(t.cliente_cpf || "").replace(/\D/g, "")
-        if (clean) {
-          nextLoadedCpfs.add(clean)
-          nextLoadedCpfs.add(clean.padStart(11, "0"))
-          const unpadded = clean.replace(/^0+/, "")
-          if (unpadded) nextLoadedCpfs.add(unpadded)
-        }
-      })
-      loadedCpfsRef.current = nextLoadedCpfs
-
-      setConcorrenciaPorCpf(mapConcorrencia)
-      setPropostasPorCpf(mapPropsByTicketId)
+      const formatted = uniqueFichas.map(formatKanbanFichaRow)
+      const ticketsFinal = filterVisibleTicketsForUser(formatted, myEstagiariosIdsList)
+      const ticketsEnriched = await enrichKanbanTicketsSubset(ticketsFinal, true)
       setTickets(ticketsEnriched)
     } catch (err) {
       console.error("Erro ao carregar fichas para o Kanban:", err)
@@ -3565,7 +3639,117 @@ export default function KanbanPage() {
         setIsRefreshing(false)
       }
     }
-  }, [isGestor, isKanbanReadOnly, user, userRole])
+  }, [
+    getEstagiariosIdsForCurrentUser,
+    applyVisibilityFilterToQuery,
+    formatKanbanFichaRow,
+    filterVisibleTicketsForUser,
+    enrichKanbanTicketsSubset
+  ])
+
+  // Sync incremental econômico por updated_at (evita rebaixar todas as fichas quando nada mudou)
+  const syncKanbanDelta = useCallback(async () => {
+    const sinceIso = lastKanbanSyncIsoRef.current
+    if (!sinceIso) {
+      await fetchChamados(true)
+      return
+    }
+    if (isFetchingChamadosRef.current) return
+    isFetchingChamadosRef.current = true
+    pendingBackgroundRefreshRef.current = false
+    try {
+      const myEstagiariosIdsList = await getEstagiariosIdsForCurrentUser()
+      const KANBAN_DELTA_SELECT_COLUMNS =
+        "id, etapa, motivo_perda, metadata, cliente_nome, cliente_cpf, cliente_telefone, historico_movimentacoes, origem, telefones_contatados, telefone_empresa, margem_disponivel, valor_solicitado, convenio, equipe, observacoes, operador_id, operador_nome, created_at, updated_at"
+
+      let query = supabase
+        .from("kanban_fichas")
+        .select(KANBAN_DELTA_SELECT_COLUMNS)
+        .or(`updated_at.gte.${sinceIso},created_at.gte.${sinceIso}`)
+        .order("updated_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(500)
+
+      query = applyVisibilityFilterToQuery(query, myEstagiariosIdsList)
+      let { data, error } = await query
+      if (error && (error.code === "42703" || error.code === "PGRST204" || String(error.message || "").includes("does not exist"))) {
+        let fallbackQuery = supabase
+          .from("kanban_fichas")
+          .select("*")
+          .or(`updated_at.gte.${sinceIso},created_at.gte.${sinceIso}`)
+          .order("updated_at", { ascending: false })
+          .order("id", { ascending: false })
+          .limit(500)
+        fallbackQuery = applyVisibilityFilterToQuery(fallbackQuery, myEstagiariosIdsList)
+        const fallbackRes = await fallbackQuery
+        data = fallbackRes.data
+        error = fallbackRes.error
+      }
+      if (error) {
+        console.warn("Aviso no sync delta do Kanban:", error)
+        return
+      }
+
+      if (!data || data.length === 0) {
+        return
+      }
+
+      if (data.length >= 500) {
+        isFetchingChamadosRef.current = false
+        await fetchChamados(true)
+        return
+      }
+
+      let maxServerTs = 0
+      const returnedIds = new Set<string>()
+      data.forEach((f: any) => {
+        returnedIds.add(String(f.id))
+        const ts = Date.parse(f.updated_at || f.created_at || "")
+        if (!isNaN(ts) && ts > maxServerTs) maxServerTs = ts
+      })
+      if (maxServerTs > 0) {
+        lastKanbanSyncIsoRef.current = new Date(maxServerTs - 30_000).toISOString()
+      }
+
+      const formatted = data.map(formatKanbanFichaRow)
+      const visibleItems = filterVisibleTicketsForUser(formatted, myEstagiariosIdsList)
+      const enrichedItems = visibleItems.length > 0
+        ? await enrichKanbanTicketsSubset(visibleItems, false)
+        : []
+      const enrichedById = new Map<string, TicketItem>(enrichedItems.map(t => [t.id, t]))
+
+      setTickets(prev => {
+        const nextMap = new Map<string, TicketItem>()
+        for (const item of prev) {
+          if (returnedIds.has(item.id) && !enrichedById.has(item.id)) {
+            continue
+          }
+          nextMap.set(item.id, item)
+        }
+        for (const [id, updated] of enrichedById.entries()) {
+          nextMap.set(id, updated)
+        }
+        return Array.from(nextMap.values()).sort((a, b) => {
+          const tb = Date.parse(b.updated_at || b.created_at || "") || 0
+          const ta = Date.parse(a.updated_at || a.created_at || "") || 0
+          if (tb !== ta) return tb - ta
+          return String(b.id).localeCompare(String(a.id))
+        })
+      })
+    } catch (err) {
+      console.warn("Erro no sync delta do Kanban:", err)
+    } finally {
+      lastChamadosFetchAtRef.current = Date.now()
+      isFetchingChamadosRef.current = false
+    }
+  }, [
+    fetchChamados,
+    getEstagiariosIdsForCurrentUser,
+    applyVisibilityFilterToQuery,
+    formatKanbanFichaRow,
+    filterVisibleTicketsForUser,
+    enrichKanbanTicketsSubset
+  ])
 
   useEffect(() => {
     if (!hasCheckedEnv) return
@@ -3576,33 +3760,140 @@ export default function KanbanPage() {
     fetchChamados()
   }, [fetchChamados, hasCheckedEnv, canAccessKanban])
 
-  // Sincronização automática em tempo real e em segundo plano (com debounce e controle de recursos)
+  // Sincronização automática pontual em tempo real e delta em segundo plano (sem rebaixar tudo)
   useEffect(() => {
     if (!hasCheckedEnv || !canAccessKanban) return
 
-    let debounceTimer: NodeJS.Timeout | null = null
-    const scheduleSilentRefresh = () => {
+    let fichaBatchTimer: NodeJS.Timeout | null = null
+    let cpfBatchTimer: NodeJS.Timeout | null = null
+    let deltaTimer: NodeJS.Timeout | null = null
+    const pendingFichaIds = new Set<string>()
+    const pendingCpfs = new Set<string>()
+
+    const scheduleDeltaSync = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
         pendingBackgroundRefreshRef.current = true
         return
       }
-      if (debounceTimer) clearTimeout(debounceTimer)
-      debounceTimer = setTimeout(() => {
-        fetchChamados(true)
-      }, 3500)
+      if (deltaTimer) clearTimeout(deltaTimer)
+      deltaTimer = setTimeout(() => {
+        syncKanbanDelta()
+      }, 1500)
     }
 
-    const isRelevantCpfPayload = (payload: any): boolean => {
+    const flushPendingFichaBatch = async () => {
+      if (pendingFichaIds.size === 0) return
+      const idsToFetch = Array.from(pendingFichaIds)
+      pendingFichaIds.clear()
+      try {
+        const myEstagiariosIdsList = await getEstagiariosIdsForCurrentUser()
+        const idChunks = chunkArrayHelper(idsToFetch, 100)
+        const fetchedRows: any[] = []
+        const KANBAN_BATCH_SELECT_COLUMNS =
+          "id, etapa, motivo_perda, metadata, cliente_nome, cliente_cpf, cliente_telefone, historico_movimentacoes, origem, telefones_contatados, telefone_empresa, margem_disponivel, valor_solicitado, convenio, equipe, observacoes, operador_id, operador_nome, created_at, updated_at"
+
+        for (const chunk of idChunks) {
+          let { data, error } = await supabase
+            .from("kanban_fichas")
+            .select(KANBAN_BATCH_SELECT_COLUMNS)
+            .in("id", chunk)
+          if (error && (error.code === "42703" || error.code === "PGRST204" || String(error.message || "").includes("does not exist"))) {
+            const fallbackRes = await supabase
+              .from("kanban_fichas")
+              .select("*")
+              .in("id", chunk)
+            data = fallbackRes.data
+          }
+          if (data) fetchedRows.push(...data)
+        }
+        if (fetchedRows.length === 0) return
+
+        const formatted = fetchedRows.map(formatKanbanFichaRow)
+        const visibleItems = filterVisibleTicketsForUser(formatted, myEstagiariosIdsList)
+        const enriched = visibleItems.length > 0
+          ? await enrichKanbanTicketsSubset(visibleItems, false)
+          : []
+        const enrichedMap = new Map<string, TicketItem>(enriched.map(t => [t.id, t]))
+        const fetchedIdSet = new Set<string>(fetchedRows.map(r => String(r.id)))
+
+        setTickets(prev => {
+          const nextMap = new Map<string, TicketItem>()
+          for (const item of prev) {
+            if (fetchedIdSet.has(item.id) && !enrichedMap.has(item.id)) {
+              continue
+            }
+            nextMap.set(item.id, item)
+          }
+          for (const [id, updated] of enrichedMap.entries()) {
+            nextMap.set(id, updated)
+          }
+          return Array.from(nextMap.values()).sort((a, b) => {
+            const tb = Date.parse(b.updated_at || b.created_at || "") || 0
+            const ta = Date.parse(a.updated_at || a.created_at || "") || 0
+            if (tb !== ta) return tb - ta
+            return String(b.id).localeCompare(String(a.id))
+          })
+        })
+      } catch (err) {
+        console.warn("Aviso ao atualizar lote pontual do Realtime Kanban:", err)
+      }
+    }
+
+    const queueFichaIdRefresh = (fichaId: string) => {
+      pendingFichaIds.add(fichaId)
+      if (fichaBatchTimer) clearTimeout(fichaBatchTimer)
+      fichaBatchTimer = setTimeout(() => {
+        flushPendingFichaBatch()
+      }, 600)
+    }
+
+    const flushPendingCpfBatch = async () => {
+      if (pendingCpfs.size === 0) return
+      const targetCpfs = new Set<string>()
+      pendingCpfs.forEach(c => {
+        targetCpfs.add(c)
+        targetCpfs.add(c.padStart(11, "0"))
+        const unpadded = c.replace(/^0+/, "")
+        if (unpadded) targetCpfs.add(unpadded)
+      })
+      pendingCpfs.clear()
+
+      const matchingTickets = ticketsRef.current.filter(t => {
+        const clean = String(t.cliente_cpf || "").replace(/\D/g, "")
+        return Boolean(clean && (targetCpfs.has(clean) || targetCpfs.has(clean.padStart(11, "0")) || targetCpfs.has(clean.replace(/^0+/, ""))))
+      })
+      if (matchingTickets.length === 0) return
+
+      try {
+        const enriched = await enrichKanbanTicketsSubset(matchingTickets, false)
+        const enrichedMap = new Map<string, TicketItem>(enriched.map(t => [t.id, t]))
+        setTickets(prev => prev.map(item => enrichedMap.get(item.id) ?? item))
+      } catch (err) {
+        console.warn("Aviso ao atualizar CPF pontual no Realtime Kanban:", err)
+      }
+    }
+
+    const queueCpfRefresh = (cleanCpf: string) => {
+      if (!cleanCpf) return
+      pendingCpfs.add(cleanCpf)
+      if (cpfBatchTimer) clearTimeout(cpfBatchTimer)
+      cpfBatchTimer = setTimeout(() => {
+        flushPendingCpfBatch()
+      }, 1200)
+    }
+
+    const getRelevantCleanCpf = (payload: any): string | null => {
       const cpfRaw = payload?.new?.cliente_cpf ?? payload?.old?.cliente_cpf
-      if (!cpfRaw) return true
+      if (!cpfRaw) return null
       const clean = String(cpfRaw).replace(/\D/g, "")
-      if (!clean) return true
+      if (!clean) return null
       const loaded = loadedCpfsRef.current
-      if (loaded.size === 0) return false
-      return loaded.has(clean) || loaded.has(clean.padStart(11, "0")) || loaded.has(clean.replace(/^0+/, ""))
+      if (loaded.size === 0) return null
+      const hasCpf = loaded.has(clean) || loaded.has(clean.padStart(11, "0")) || loaded.has(clean.replace(/^0+/, ""))
+      return hasCpf ? clean : null
     }
 
-    // 1. Canal Supabase Realtime para kanban_fichas, chamados e propostas (INSERT, UPDATE e DELETE)
+    // 1. Canal Supabase Realtime com atualização pontual (sem rebaixar toda a tabela)
     const channelName = `kanban_sync_${Math.random().toString(36).substring(2, 9)}`
     const channel = supabase
       .channel(channelName)
@@ -3610,28 +3901,90 @@ export default function KanbanPage() {
         "postgres_changes",
         { event: "*", schema: "public", table: "kanban_fichas" },
         (payload: any) => {
-          // Se for exclusão de cartão pelo banco, remove instantaneamente do estado local
           if (payload?.eventType === "DELETE" && payload?.old?.id) {
             const deletedId = String(payload.old.id)
+            pendingFichaIds.delete(deletedId)
             setTickets(prev => prev.filter(t => t.id !== deletedId))
+            return
           }
-          scheduleSilentRefresh()
+
+          const newRow = payload?.new
+          if (!newRow?.id) return
+          const fichaId = String(newRow.id)
+          const rowTs = Date.parse(newRow.updated_at || newRow.created_at || "")
+          if (!isNaN(rowTs)) {
+            const nextCursor = new Date(rowTs - 30_000).toISOString()
+            if (!lastKanbanSyncIsoRef.current || nextCursor > lastKanbanSyncIsoRef.current) {
+              lastKanbanSyncIsoRef.current = nextCursor
+            }
+          }
+
+          // Para Corretores cujo cache de estagiários ainda não foi carregado, resolve via lote pontual
+          if (!isGestor && userRole === "Corretor" && (!estagiariosCacheRef.current || estagiariosCacheRef.current.userId !== user?.id)) {
+            queueFichaIdRefresh(fichaId)
+            return
+          }
+
+          const cachedEstIds = estagiariosCacheRef.current?.userId === user?.id ? estagiariosCacheRef.current.ids : []
+          const formatted = formatKanbanFichaRow(newRow)
+          const visibleList = filterVisibleTicketsForUser([formatted], cachedEstIds)
+
+          if (visibleList.length === 0) {
+            if (ticketsRef.current.some(t => t.id === fichaId)) {
+              setTickets(prev => prev.filter(t => t.id !== fichaId))
+            }
+            return
+          }
+
+          const existing = ticketsRef.current.find(t => t.id === fichaId)
+          const sameCpf = existing && (existing.cliente_cpf || "").replace(/\D/g, "") === (formatted.cliente_cpf || "").replace(/\D/g, "")
+
+          if (payload?.eventType === "UPDATE" && existing && sameCpf && newRow.metadata !== undefined) {
+            const mergedMeta = parseMetadata(formatted.descricao)
+            const preserved: TicketItem = {
+              ...formatted,
+              chamado_valor_operacao: existing.chamado_valor_operacao,
+              chamado_valor_producao: existing.chamado_valor_producao,
+              chamado_num_operacao: existing.chamado_num_operacao,
+              chamado_num_producao: existing.chamado_num_producao,
+              chamado_label: existing.chamado_label,
+              chamado_color: existing.chamado_color,
+              chamado_id: existing.chamado_id,
+              proposta_info: existing.proposta_info,
+              status: inferKanbanStage(formatted, mergedMeta, existing.proposta_info)
+            }
+            setTickets(prev => prev.map(t => t.id === fichaId ? preserved : t))
+            return
+          }
+
+          queueFichaIdRefresh(fichaId)
         }
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "chamados" },
         (payload: any) => {
-          if (!isRelevantCpfPayload(payload)) return
-          scheduleSilentRefresh()
+          const cleanCpf = getRelevantCleanCpf(payload)
+          if (cleanCpf) {
+            queueCpfRefresh(cleanCpf)
+            return
+          }
+          if (payload?.old?.id) {
+            const matchById = ticketsRef.current.find(t => String(t.chamado_id || "") === String(payload.old.id))
+            if (matchById?.cliente_cpf) {
+              queueCpfRefresh(String(matchById.cliente_cpf).replace(/\D/g, ""))
+            }
+          }
         }
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "propostas" },
         (payload: any) => {
-          if (!isRelevantCpfPayload(payload)) return
-          scheduleSilentRefresh()
+          const cleanCpf = getRelevantCleanCpf(payload)
+          if (cleanCpf) {
+            queueCpfRefresh(cleanCpf)
+          }
         }
       )
       .on(
@@ -3643,33 +3996,47 @@ export default function KanbanPage() {
       )
       .subscribe()
 
-    // 2. Sincronização ao retornar para a aba com cooldown mínimo de 60s (evita rajada em focus + visibilitychange)
+    // 2. Sincronização delta ao retornar para a aba com cooldown mínimo de 120s
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
         const elapsed = Date.now() - lastChamadosFetchAtRef.current
-        if (pendingBackgroundRefreshRef.current || elapsed >= 60000) {
-          scheduleSilentRefresh()
+        if (pendingBackgroundRefreshRef.current || elapsed >= 120000) {
+          scheduleDeltaSync()
         }
       }
     }
     window.addEventListener("focus", handleVisibilityOrFocus)
     document.addEventListener("visibilitychange", handleVisibilityOrFocus)
 
-    // 3. Heartbeat periódico silencioso de segurança a cada 3 minutos enquanto a aba estiver visível
+    // 3. Heartbeat periódico silencioso (delta por updated_at a cada 3 minutos com aba visível)
     const heartbeatInterval = setInterval(() => {
       if (document.visibilityState === "visible" && (Date.now() - lastChamadosFetchAtRef.current >= 120000)) {
-        fetchChamados(true)
+        syncKanbanDelta()
       }
     }, 180000)
 
     return () => {
-      if (debounceTimer) clearTimeout(debounceTimer)
+      if (fichaBatchTimer) clearTimeout(fichaBatchTimer)
+      if (cpfBatchTimer) clearTimeout(cpfBatchTimer)
+      if (deltaTimer) clearTimeout(deltaTimer)
       clearInterval(heartbeatInterval)
       window.removeEventListener("focus", handleVisibilityOrFocus)
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus)
       supabase.removeChannel(channel)
     }
-  }, [hasCheckedEnv, canAccessKanban, fetchChamados])
+  }, [
+    hasCheckedEnv,
+    canAccessKanban,
+    isGestor,
+    userRole,
+    user?.id,
+    chunkArrayHelper,
+    getEstagiariosIdsForCurrentUser,
+    formatKanbanFichaRow,
+    filterVisibleTicketsForUser,
+    enrichKanbanTicketsSubset,
+    syncKanbanDelta
+  ])
 
   // Pré-indexação em 1 passagem O(N): cache de metadata já parseado + índice de concorrência por CPF
   // Elimina milhões de JSON.parse e o loop O(N²) que travava o navegador ao renderizar os cartões
