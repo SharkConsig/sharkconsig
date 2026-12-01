@@ -29,7 +29,7 @@ export function isSupervisorLikeUser(u?: UserRoleLike | null): boolean {
   if (!u) return false
   const f = (u.funcao || "").trim().toLowerCase()
   const r = (u.role || "").trim().toLowerCase()
-  return f === "supervisor" || r === "supervisor"
+  return f.includes("supervisor") || r.includes("supervisor")
 }
 
 export function stripInterventionTechnicalTags(raw?: string | null): string {

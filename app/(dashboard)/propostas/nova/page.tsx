@@ -37,6 +37,12 @@ import {
 } from "lucide-react"
 import { useAuth } from "@/context/auth-context"
 
+const normalizeValidOrigem = (val: unknown): string => {
+  const upper = String(val || "").trim().toUpperCase()
+  if (!upper || upper === "KANBAN" || upper === "SISTEMA") return ""
+  return upper
+}
+
 export interface NewProposalFormProps {
   isModal?: boolean;
   modalInitialData?: {
@@ -76,13 +82,14 @@ export function NewProposalForm({
   }
 
   const isFromChamado = !!getParam("idChamado")
+  const initialOrigem = normalizeValidOrigem(getParam("origem")) || normalizeValidOrigem(getParam("origem_lead"))
 
   const [initialParams] = useState({
     nome: !!getParam("nome"),
     cpf: !!getParam("cpf"),
     nascimento: !!getParam("nascimento"),
     matricula: !!getParam("matricula"),
-    origem: !!getParam("origem"),
+    origem: !!initialOrigem,
     tel_1: !!getParam("tel1"),
     tel_2: !!getParam("tel2"),
     tel_3: !!getParam("tel3"),
@@ -132,7 +139,7 @@ export function NewProposalForm({
     cpf: getParam("cpf") || "",
     nascimento: getParam("nascimento") || "",
     idLead: getParam("idLead") || "",
-    origem: getParam("origem")?.toUpperCase() || (isModal ? "KANBAN" : ""),
+    origem: initialOrigem,
     matricula: getParam("matricula") || "",
     naturalidade: "",
     uf_naturalidade: "",
@@ -406,9 +413,11 @@ export function NewProposalForm({
               outros_4: ticket.arquivo_outros_4 || null
             })
 
-            // Also ensure we populate telephone fields from the ticket if they are in formData
+            // Also ensure we populate telephone fields and origin from the ticket if missing
+            const ticketValidOrigem = normalizeValidOrigem(ticket.origem)
             setFormData(prev => ({
               ...prev,
+              origem: normalizeValidOrigem(prev.origem) || ticketValidOrigem,
               tel_1: prev.tel_1 || ticket.cliente_telefone || "",
               tel_2: prev.tel_2 || ticket.cliente_telefone_2 || "",
               tel_3: prev.tel_3 || ticket.cliente_telefone_3 || "",
@@ -444,6 +453,63 @@ export function NewProposalForm({
     }
     loadTicketAttachments()
   }, [searchParams])
+
+  // Pré-preenche automaticamente a Origem do Cliente a partir do Kanban ou Chamado pelo CPF do cliente
+  useEffect(() => {
+    const cleanDigits = (formData.cpf || "").replace(/\D/g, "")
+    if (cleanDigits.length !== 11 || normalizeValidOrigem(formData.origem)) return
+
+    let cancelled = false
+    const autoFillOrigemFromKanbanOrChamado = async () => {
+      try {
+        const { data: records } = await supabase
+          .from("kanban_fichas")
+          .select("origem, metadata, operador_id, operador_nome")
+          .eq("cliente_cpf", cleanDigits)
+          .order("updated_at", { ascending: false })
+          .limit(10)
+
+        let foundOrigem = ""
+        if (records && records.length > 0) {
+          const preferred = records.find(r => {
+            const matchesOp = (user?.id && r.operador_id === user.id) || (perfil?.nome && String(r.operador_nome || "").toLowerCase() === perfil.nome.toLowerCase())
+            return matchesOp && Boolean(normalizeValidOrigem(r.origem || r.metadata?.origem))
+          }) || records.find(r => Boolean(normalizeValidOrigem(r.origem || r.metadata?.origem)))
+
+          if (preferred) {
+            foundOrigem = normalizeValidOrigem(preferred.origem || preferred.metadata?.origem)
+          }
+        }
+
+        if (!foundOrigem) {
+          const formattedCpf = cleanDigits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")
+          const { data: chamadosData } = await supabase
+            .from("chamados")
+            .select("origem")
+            .in("cliente_cpf", [cleanDigits, formattedCpf])
+            .order("created_at", { ascending: false })
+            .limit(5)
+
+          const matchingChamado = (chamadosData || []).find(c => Boolean(normalizeValidOrigem(c.origem)))
+          if (matchingChamado) {
+            foundOrigem = normalizeValidOrigem(matchingChamado.origem)
+          }
+        }
+
+        if (!cancelled && foundOrigem) {
+          setFormData(prev => {
+            if (normalizeValidOrigem(prev.origem)) return prev
+            return { ...prev, origem: foundOrigem }
+          })
+        }
+      } catch (err) {
+        console.warn("Aviso ao buscar origem do cliente no Kanban/Chamados:", err)
+      }
+    }
+
+    autoFillOrigemFromKanbanOrChamado()
+    return () => { cancelled = true }
+  }, [formData.cpf, formData.origem, user?.id, perfil?.nome])
 
   // Fetch product configurations
   useEffect(() => {
@@ -511,6 +577,7 @@ export function NewProposalForm({
 
     // Verifica se todos os campos obrigatórios estão preenchidos
     const hasAllFields = requiredFields.every(field => {
+      if (field === 'origem') return !!normalizeValidOrigem(formData.origem);
       const val = formData[field as keyof typeof formData];
       return typeof val === 'string' ? val.trim() !== "" : !!val;
     });
@@ -537,7 +604,7 @@ export function NewProposalForm({
       cpf: "CPF",
       nascimento: "Data de nascimento",
       matricula: "Matrícula",
-      origem: "Origem/Órgão",
+      origem: "Origem do Cliente",
       naturalidade: "Naturalidade",
       uf_naturalidade: "UF de Naturalidade",
       identidade: "Identidade (Nº do RG)",
@@ -573,7 +640,9 @@ export function NewProposalForm({
 
     requiredFields.forEach(field => {
       const val = formData[field as keyof typeof formData];
-      const isFilled = typeof val === 'string' ? val.trim() !== "" : !!val;
+      const isFilled = field === 'origem'
+        ? !!normalizeValidOrigem(formData.origem)
+        : (typeof val === 'string' ? val.trim() !== "" : !!val);
       if (!isFilled) {
         missing.push(fieldLabels[field] || field);
       }
@@ -899,6 +968,12 @@ export function NewProposalForm({
       return
     }
 
+      const validOrigem = normalizeValidOrigem(formData.origem)
+      if (!validOrigem) {
+        toast.error("Por favor, selecione a 'Origem do Cliente' antes de prosseguir.")
+        return
+      }
+
       if (!formData.nome || !formData.cpf || !formData.matricula) {
         toast.error(`Preencha os campos obrigatórios (MATRÍCULA/IDENTIFICAÇÃO, CPF e Nome).`)
         return
@@ -1011,7 +1086,7 @@ export function NewProposalForm({
         cliente_cpf: formData.cpf.replace(/\D/g, ""),
         nome_cliente: formData.nome,
         data_nascimento: formatDate(formData.nascimento),
-        origem: formData.origem,
+        origem: validOrigem,
         matricula: formData.matricula,
         convenio: selection.convenio,
         banco: selection.banco,
@@ -1858,7 +1933,7 @@ export function NewProposalForm({
               </span>
             </div>
             <div className="space-y-2">
-              <label className="text-[10px] font-bold text-black/90 uppercase tracking-widest">Origem do Cliente</label>
+              <label className="text-[10px] font-bold text-black/90 uppercase tracking-widest">Origem do Cliente <span className="text-red-500">*</span></label>
               <select 
                 value={formData.origem}
                 onChange={(e) => handleFormChange("origem", e.target.value)}

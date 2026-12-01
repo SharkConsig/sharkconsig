@@ -16,6 +16,13 @@ import { useAuth } from "@/context/auth-context"
 import { isProposalFromKanban } from "@/app/(dashboard)/propostas/page"
 import { syncKanbanForClosedProposal } from "@/lib/sync-kanban-propostas"
 import { getInterventionBadgeLabel } from "@/lib/intervencao-split"
+
+const normalizeValidOrigem = (val: unknown): string => {
+  const upper = String(val || "").trim().toUpperCase()
+  if (!upper || upper === "KANBAN" || upper === "SISTEMA") return ""
+  return upper
+}
+
 interface HistoryItem {
   id: string;
   created_at: string;
@@ -717,7 +724,7 @@ export function ProposalDetailsAccordion({ proposal, onRefresh: _onRefresh }: { 
     cpf: proposal.cliente_cpf || "",
     nascimento: formatDateDisplay(proposal.data_nascimento),
     idLead: proposal.id_lead || "",
-    origem: proposal.origem?.toUpperCase() || "",
+    origem: normalizeValidOrigem(proposal.origem),
     matricula: proposal.matricula || "",
     naturalidade: proposal.naturalidade || "",
     uf_naturalidade: proposal.uf_naturalidade || "",
@@ -788,7 +795,7 @@ export function ProposalDetailsAccordion({ proposal, onRefresh: _onRefresh }: { 
       cpf: proposal.cliente_cpf || "",
       nascimento: formatDateDisplay(proposal.data_nascimento),
       idLead: proposal.id_lead || "",
-      origem: proposal.origem?.toUpperCase() || "",
+      origem: normalizeValidOrigem(proposal.origem),
       matricula: proposal.matricula || "",
       naturalidade: proposal.naturalidade || "",
       uf_naturalidade: proposal.uf_naturalidade || "",
@@ -853,6 +860,68 @@ export function ProposalDetailsAccordion({ proposal, onRefresh: _onRefresh }: { 
 
     setPastedImages([]);
   }, [proposal]);
+
+  // Resolver automaticamente a Origem do Cliente a partir de Chamados ou Kanban caso a proposta ainda esteja sem origem válida (ex.: legado 'KANBAN')
+  useEffect(() => {
+    if (normalizeValidOrigem(proposal.origem)) return
+
+    const cleanDigits = (proposal.cliente_cpf || "").replace(/\D/g, "")
+    if (cleanDigits.length !== 11) return
+
+    let cancelled = false
+    const resolveMissingOrigem = async () => {
+      try {
+        const formattedCpf = cleanDigits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")
+        let foundOrigem = ""
+
+        const { data: chamadosData } = await supabase
+          .from("chamados")
+          .select("origem")
+          .in("cliente_cpf", Array.from(new Set([cleanDigits, formattedCpf])))
+          .order("created_at", { ascending: false })
+          .limit(5)
+
+        const matchingChamado = (chamadosData || []).find(c => Boolean(normalizeValidOrigem(c.origem)))
+        if (matchingChamado) {
+          foundOrigem = normalizeValidOrigem(matchingChamado.origem)
+        }
+
+        if (!foundOrigem) {
+          const { data: fichasData } = await supabase
+            .from("kanban_fichas")
+            .select("origem, metadata, operador_id, operador_nome")
+            .eq("cliente_cpf", cleanDigits)
+            .order("updated_at", { ascending: false })
+            .limit(10)
+
+          if (fichasData && fichasData.length > 0) {
+            const pCorretorId = String(proposal.corretor_id || "").toLowerCase().trim()
+            const pEstagiarioId = String((proposal as any).estagiario_colaborador_id || "").toLowerCase().trim()
+            const preferredFicha = fichasData.find(f => {
+              const fOpId = String(f.operador_id || "").toLowerCase().trim()
+              return Boolean(fOpId && (fOpId === pCorretorId || fOpId === pEstagiarioId) && normalizeValidOrigem(f.origem || f.metadata?.origem))
+            }) || fichasData.find(f => Boolean(normalizeValidOrigem(f.origem || f.metadata?.origem)))
+
+            if (preferredFicha) {
+              foundOrigem = normalizeValidOrigem(preferredFicha.origem || preferredFicha.metadata?.origem)
+            }
+          }
+        }
+
+        if (!cancelled && foundOrigem) {
+          setFormData(prev => {
+            if (normalizeValidOrigem(prev.origem)) return prev
+            return { ...prev, origem: foundOrigem }
+          })
+        }
+      } catch (err) {
+        console.warn("Aviso ao resolver origem do cliente da proposta:", err)
+      }
+    }
+
+    resolveMissingOrigem()
+    return () => { cancelled = true }
+  }, [proposal.id_lead, proposal.origem, proposal.cliente_cpf, proposal.corretor_id])
 
   // Sincronizar selectedCoefValue e selectedPrazoValue quando coeficiente_prazo mudar
   useEffect(() => {
@@ -1282,7 +1351,7 @@ export function ProposalDetailsAccordion({ proposal, onRefresh: _onRefresh }: { 
           cliente_cpf: formData.cpf.replace(/\D/g, ""),
           nome_cliente: formData.nome,
           data_nascimento: formatDate(formData.nascimento),
-          origem: formData.origem,
+          origem: normalizeValidOrigem(formData.origem) || formData.origem,
           matricula: formData.matricula,
           naturalidade: formData.naturalidade,
           uf_naturalidade: formData.uf_naturalidade,
@@ -2003,7 +2072,7 @@ export function ProposalDetailsAccordion({ proposal, onRefresh: _onRefresh }: { 
                 </div>
               </div>
               <div className="space-y-2">
-                <label className="text-[10px] font-bold text-black/90 uppercase tracking-widest">Origem do Cliente</label>
+                <label className="text-[10px] font-bold text-black/90 uppercase tracking-widest">Origem do Cliente <span className="text-red-500">*</span></label>
                 <select 
                   value={formData.origem}
                   onChange={(e) => handleFormChange("origem", e.target.value)}

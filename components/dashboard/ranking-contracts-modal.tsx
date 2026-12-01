@@ -1,10 +1,12 @@
 "use client"
 
 import React, { useState, useEffect, useMemo } from "react"
+import { createPortal } from "react-dom"
 import { supabase } from "@/lib/supabase"
 import { X, Printer, Search, Loader2, FileText } from "lucide-react"
 import { format } from "date-fns"
 import { cn } from "@/lib/utils"
+import { useSidebar } from "@/context/sidebar-context"
 import { isSupervisorLikeUser, resolveProposalInterventionSplit } from "@/lib/intervencao-split"
 
 export interface RankingContractModalParams {
@@ -30,11 +32,23 @@ const PAID_STATUSES = [
 
 const IN_PROCESS_STATUSES = [
   "ANDAMENTO / AGUARDANDO PAGAMENTO",
+  "ANDAMENTO/AGUARDANDO PAGAMENTO",
   "COM INCONSISTÊNCIA NO BANCO",
   "COM INCONSISTÊNCIA NO BANCO / AGUARDANDO OPERACIONAL",
+  "COM INCONSISTÊNCIA NO BANCO AGUARDANDO OPERACIONAL",
+  "INCONSISTÊNCIA RESOLVIDA",
   "AGUARDANDO DIGITAÇÃO OPERACIONAL",
-  "COM INCONSISTÊNCIA / AGUARDANDO OPERACIONAL"
+  "COM INCONSISTÊNCIA / AGUARDANDO OPERACIONAL",
+  "PORTABILIDADE"
 ]
+
+const normalizeProposalStatus = (status?: string | null) =>
+  String(status || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ")
 
 const parseDateSafe = (dateVal?: string | Date | null) => {
   if (!dateVal) return null
@@ -44,6 +58,11 @@ const parseDateSafe = (dateVal?: string | Date | null) => {
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
       const [y, m, d] = trimmed.split('-').map(Number)
       return new Date(y, m - 1, d, 12, 0, 0)
+    }
+    const brMatch = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/)
+    if (brMatch) {
+      const [, dd, mm, yyyy, hh = '12', mi = '00', ss = '00'] = brMatch
+      return new Date(Number(yyyy), Number(mm) - 1, Number(dd), Number(hh), Number(mi), Number(ss))
     }
     const parsed = new Date(trimmed.replace(' ', 'T'))
     if (!isNaN(parsed.getTime())) return parsed
@@ -70,11 +89,18 @@ function parseVal(val: any): number {
 }
 
 export function RankingContractsModal({ isOpen, onClose, params }: RankingContractsModalProps) {
+  const { isCollapsed, isHovered } = useSidebar()
+  const effectiveCollapsed = isCollapsed && !isHovered
+  const [mounted, setMounted] = useState(false)
   const [proposals, setProposals] = useState<any[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [searchQuery, setSearchQuery] = useState<string>("")
   const [selectedPersonUser, setSelectedPersonUser] = useState<any>(null)
   const [usersMap, setUsersMap] = useState<Map<string, any>>(new Map())
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
 
   const checkUserPJ = (u?: any) => {
     if (!u) return false
@@ -115,7 +141,7 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
         if (targetUserId && usersMap.has(targetUserId)) {
           if (checkUserPJ(usersMap.get(targetUserId))) return true
         }
-        const cName = (p.estagiario_colaborador_nome || p.nome_corretor || "").trim().toLowerCase()
+        const cName = (p.estagiario_colaborador_nome || p.corretor || p.nome_corretor || "").trim().toLowerCase()
         if (cName) {
           const match = Array.from(usersMap.values()).find((u) => (u.nome || "").trim().toLowerCase() === cName)
           if (match && checkUserPJ(match)) return true
@@ -157,21 +183,34 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
         }
 
         const newUsersMap = new Map<string, any>()
+        const usersByNameMap = new Map<string, any>()
+        const normalizePersonName = (val?: string | null) =>
+          String(val || "")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+
         if (usersData) {
-          usersData.forEach((u) => newUsersMap.set(u.id, u))
+          usersData.forEach((u) => {
+            newUsersMap.set(u.id, u)
+            const norm = normalizePersonName(u.nome)
+            if (norm && !usersByNameMap.has(norm)) {
+              usersByNameMap.set(norm, u)
+            }
+          })
         }
         setUsersMap(newUsersMap)
 
         const cleanId = (params.personId || "").trim()
-        const cleanNameLower = (params.personName || "").trim().toLowerCase()
+        const cleanNameLower = normalizePersonName(params.personName)
         let foundUser = null
         if (cleanId && cleanId !== "ESTAGIL_AND_PJ") {
           foundUser = newUsersMap.get(cleanId) || null
         }
         if (!foundUser && cleanNameLower) {
-          foundUser = Array.from(newUsersMap.values()).find(
-            (u) => (u.nome || "").trim().toLowerCase() === cleanNameLower
-          ) || null
+          foundUser = usersByNameMap.get(cleanNameLower) || null
         }
         setSelectedPersonUser(foundUser)
 
@@ -180,8 +219,19 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
           .select("*")
 
         // Status Filter
+        const nowRef = new Date()
+        const todayStartISO = new Date(nowRef.getFullYear(), nowRef.getMonth(), nowRef.getDate(), 0, 0, 0, 0).toISOString()
+
         if (params.category === "paid") {
           query = query.in("status", PAID_STATUSES)
+        } else if (params.category === "in_process") {
+          query = query
+            .neq("status", "CANCELADO")
+            .or(`status.ilike.%andamento%,status.ilike.%inconsist%,status.ilike.%portabilidade%,status.ilike.%operacional%,created_at.gte.${todayStartISO}`)
+        } else if (params.category === "today") {
+          query = query
+            .neq("status", "CANCELADO")
+            .gte("created_at", todayStartISO)
         } else {
           query = query.neq("status", "CANCELADO")
         }
@@ -189,12 +239,7 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
         // Person Filter
         const cleanName = (params.personName || "").trim()
 
-        const isSupervisorPerson = Boolean(
-          foundUser && (
-            (foundUser.funcao || "").trim().toLowerCase() === "supervisor" ||
-            (foundUser.role || "").trim().toLowerCase() === "supervisor"
-          )
-        )
+        const isSupervisorPerson = isSupervisorLikeUser(foundUser)
 
         const internIds = Array.from(newUsersMap.values())
           .filter((u) => {
@@ -207,33 +252,67 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
 
         if (isSupervisorPerson && internIds.length > 0) {
           const allTargetIds = Array.from(new Set([cleanId, ...internIds])).filter(Boolean)
-          query = query.or(`corretor_id.in.(${allTargetIds.join(",")}),estagiario_colaborador_id.in.(${internIds.join(",")}),intervencao_operacional_id.in.(${internIds.join(",")}),intervencao_operacional.eq.true`)
+          const nameFilter = cleanName ? `,corretor.ilike.%${cleanName}%` : ""
+          query = query.or(`corretor_id.in.(${allTargetIds.join(",")}),estagiario_colaborador_id.in.(${internIds.join(",")}),intervencao_operacional_id.in.(${internIds.join(",")}),intervencao_operacional.eq.true${nameFilter}`)
         } else if (cleanId && cleanId !== "ESTAGIL_AND_PJ") {
-          query = query.or(`corretor_id.eq.${cleanId},estagiario_colaborador_id.eq.${cleanId},intervencao_operacional_id.eq.${cleanId},intervencao_motivo.ilike.%${cleanId}%`)
+          const nameFilter = cleanName ? `,corretor.ilike.%${cleanName}%` : ""
+          query = query.or(`corretor_id.eq.${cleanId},estagiario_colaborador_id.eq.${cleanId},intervencao_operacional_id.eq.${cleanId},intervencao_motivo.ilike.%${cleanId}%${nameFilter}`)
         } else if (cleanName) {
-          query = query.or(`nome_corretor.ilike.%${cleanName}%,estagiario_colaborador_nome.ilike.%${cleanName}%,intervencao_operacional_nome.ilike.%${cleanName}%`)
+          query = query.or(`corretor.ilike.%${cleanName}%,estagiario_colaborador_nome.ilike.%${cleanName}%,intervencao_operacional_nome.ilike.%${cleanName}%`)
         }
 
-        query = query.order("updated_at", { ascending: false })
+        query = query
+          .order("updated_at", { ascending: false })
+          .order("id", { ascending: true })
 
-        const { data, error } = await query
+        const fetchAllModalPages = async (baseQ: any) => {
+          const rows: any[] = []
+          let from = 0
+          const step = 1000
+          let hasMore = true
+          while (hasMore) {
+            const { data: pageData, error: pageErr } = await baseQ.range(from, from + step - 1)
+            if (pageErr) return { data: null, error: pageErr }
+            if (!pageData || pageData.length === 0) {
+              hasMore = false
+            } else {
+              rows.push(...pageData)
+              if (pageData.length < step) {
+                hasMore = false
+              } else {
+                from += step
+              }
+            }
+          }
+          return { data: rows, error: null }
+        }
+
+        const { data, error } = await fetchAllModalPages(query)
 
         if (error) {
           console.error("Erro ao buscar contratos para o ranking:", error.message)
           setProposals([])
         } else {
-          let results = data || []
+          let results = (data || []).map((p: any) => ({
+            ...p,
+            nome_corretor: p.corretor || newUsersMap.get(p.corretor_id)?.nome || p.nome_corretor || "-",
+          }))
 
           // If cleanId returned nothing, fallback to name query if available
           if (results.length === 0 && cleanName && cleanId) {
-            const fallbackRes = await supabase
+            const fallbackQ = supabase
               .from("propostas")
               .select("*")
-              .or(`nome_corretor.ilike.%${cleanName}%,estagiario_colaborador_nome.ilike.%${cleanName}%,intervencao_operacional_nome.ilike.%${cleanName}%`)
+              .or(`corretor.ilike.%${cleanName}%,estagiario_colaborador_nome.ilike.%${cleanName}%,intervencao_operacional_nome.ilike.%${cleanName}%`)
               .order("updated_at", { ascending: false })
+              .order("id", { ascending: true })
 
+            const fallbackRes = await fetchAllModalPages(fallbackQ)
             if (fallbackRes.data) {
-              results = fallbackRes.data
+              results = fallbackRes.data.map((p: any) => ({
+                ...p,
+                nome_corretor: p.corretor || newUsersMap.get(p.corretor_id)?.nome || p.nome_corretor || "-",
+              }))
             }
           }
 
@@ -277,9 +356,10 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
             const updatedDate = parseDateSafe(p.updated_at) || new Date()
             const effectivePaymentDate = p.data_pago_cliente ? (parseDateSafe(p.data_pago_cliente) || updatedDate) : updatedDate
 
-            const isPaid = PAID_STATUSES.includes(p.status)
-            const isInProcess = IN_PROCESS_STATUSES.includes(p.status)
-            const isCancelled = p.status === "CANCELADO"
+            const normalizedStatus = normalizeProposalStatus(p.status)
+            const isPaid = PAID_STATUSES.some((s) => normalizeProposalStatus(s) === normalizedStatus)
+            const isInProcess = IN_PROCESS_STATUSES.some((s) => normalizeProposalStatus(s) === normalizedStatus)
+            const isCancelled = normalizedStatus === "CANCELADO"
 
             const isRetroactivePayment = isPaid && (effectivePaymentDate < startOfMonth)
             const isTodayCreated = createdDate >= targetDayStart && createdDate <= targetDayEnd
@@ -294,14 +374,43 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
             }
 
             if (cleanId && cleanId !== "ESTAGIL_AND_PJ") {
-              const split = resolveProposalInterventionSplit(p, (id) => newUsersMap.get(id))
+              const rawBrokerId = (p.corretor_id || "").trim()
+              const matchedById = rawBrokerId ? newUsersMap.get(rawBrokerId) : undefined
+              const normCorretor = normalizePersonName(p.corretor)
+              const matchedByName = normCorretor ? usersByNameMap.get(normCorretor) : undefined
+              const resolvedBroker =
+                matchedByName &&
+                (!matchedById ||
+                  matchedById.status?.toUpperCase() === "INATIVO" ||
+                  normalizePersonName(matchedById.nome) !== normCorretor)
+                  ? matchedByName
+                  : (matchedById || matchedByName)
+              const effectiveBrokerId = resolvedBroker?.id || rawBrokerId
+              const pForSplit = effectiveBrokerId !== rawBrokerId ? { ...p, corretor_id: effectiveBrokerId } : p
+
+              const split = resolveProposalInterventionSplit(pForSplit, (id) => newUsersMap.get(id))
               if (split.isActive) {
                 if (isSupervisorPerson) {
                   const internFactor = internIds.reduce((sum, iId) => sum + (split.factorMap[iId] || 0), 0)
-                  if (internFactor <= 0) return false
+                  const supFactor = split.factorMap[cleanId] || 0
+                  if (internFactor + supFactor <= 0) return false
                 } else {
                   if ((split.factorMap[cleanId] || 0) <= 0) return false
                 }
+              } else if (isSupervisorPerson) {
+                const isDirectOrIntern =
+                  effectiveBrokerId === cleanId ||
+                  p.estagiario_colaborador_id === cleanId ||
+                  internIds.includes(effectiveBrokerId) ||
+                  internIds.includes(p.estagiario_colaborador_id) ||
+                  (cleanNameLower !== "" && normalizePersonName(p.corretor) === cleanNameLower)
+                if (!isDirectOrIntern) return false
+              } else {
+                const isTargetUser =
+                  effectiveBrokerId === cleanId ||
+                  p.estagiario_colaborador_id === cleanId ||
+                  (cleanNameLower !== "" && normalizePersonName(p.corretor) === cleanNameLower)
+                if (!isTargetUser) return false
               }
             }
 
@@ -346,7 +455,42 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
     }
 
     // Se a proposta possui intervenção operacional ativa, aplica a proporção definida na intervenção
-    const split = resolveProposalInterventionSplit(p, (id) => usersMap.get(id))
+    const rawBrokerIdForVal = (p.corretor_id || "").trim()
+    const matchedByIdForVal = rawBrokerIdForVal ? usersMap.get(rawBrokerIdForVal) : undefined
+    const normCorretorForVal = String(p.corretor || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+    const matchedByNameForVal = normCorretorForVal
+      ? Array.from(usersMap.values()).find(
+          (u) =>
+            String(u.nome || "")
+              .normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "")
+              .trim()
+              .toLowerCase()
+              .replace(/\s+/g, " ") === normCorretorForVal
+        )
+      : undefined
+    const resolvedBrokerForVal =
+      matchedByNameForVal &&
+      (!matchedByIdForVal ||
+        matchedByIdForVal.status?.toUpperCase() === "INATIVO" ||
+        String(matchedByIdForVal.nome || "")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .trim()
+          .toLowerCase()
+          .replace(/\s+/g, " ") !== normCorretorForVal)
+        ? matchedByNameForVal
+        : (matchedByIdForVal || matchedByNameForVal)
+    const effectiveBrokerIdForVal = resolvedBrokerForVal?.id || rawBrokerIdForVal
+    const pForSplitVal =
+      effectiveBrokerIdForVal !== rawBrokerIdForVal ? { ...p, corretor_id: effectiveBrokerIdForVal } : p
+
+    const split = resolveProposalInterventionSplit(pForSplitVal, (id) => usersMap.get(id))
     if (split.isActive) {
       const isSupervisorPerson = isSupervisorLikeUser(selectedPersonUser)
       if (isSupervisorPerson) {
@@ -360,7 +504,9 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
             (func === "estágio" || func === "estagio" || func === "processo seletivo" || regime === "estágio" || regime === "estagio")
           if (isInternUser) internFactorSum += part.factor
         })
-        return baseVal * internFactorSum
+        const supId = (params?.personId || "").trim()
+        const effectiveSupFactor = internFactorSum > 0 ? internFactorSum : (split.factorMap[supId] || 0)
+        return baseVal * effectiveSupFactor
       }
 
       const activeUserId = (params?.personId || "").trim()
@@ -419,7 +565,7 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
       const ade = String(p.ade || "").toLowerCase()
       const clientName = String(p.nome_cliente || "").toLowerCase()
       const clientCpf = String(p.cliente_cpf || "").toLowerCase()
-      const corretor = String(p.nome_corretor || "").toLowerCase()
+      const corretor = String(p.nome_corretor || p.corretor || "").toLowerCase()
       const banco = String(p.banco || "").toLowerCase()
       const convenio = String(p.convenio || "").toLowerCase()
       const status = String(p.status || "").toLowerCase()
@@ -474,7 +620,7 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
         <tr style="background-color: ${index % 2 === 0 ? "#f8fafc" : "#ffffff"}; font-size: 10px;">
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; font-weight: 700; color: #475569;">${p.id_lead || "-"}</td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; color: #64748b;">${p.ade || "-"}</td>
-          <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; font-weight: 700; text-transform: uppercase; color: #1e293b;">${p.nome_corretor || "-"}</td>
+          <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; font-weight: 700; text-transform: uppercase; color: #1e293b;">${p.nome_corretor || p.corretor || "-"}</td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; font-weight: 600; text-transform: uppercase; color: #475569;">${p.equipe || "-"}</td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; font-weight: 600; text-transform: uppercase; color: #d97706;">${p.estagiario_colaborador_nome || "-"}</td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; color: #475569;">${p.cliente_cpf || "-"}</td>
@@ -646,13 +792,18 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
     printWindow.document.close()
   }
 
-  if (!isOpen || !params) return null
+  if (!isOpen || !params || !mounted || typeof document === "undefined") return null
 
-  return (
-    <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-[96vw] max-w-[1600px] max-h-[94vh] flex flex-col overflow-hidden">
+  return createPortal(
+    <div
+      className={cn(
+        "fixed top-16 lg:top-20 bottom-0 right-0 z-[95] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 transition-all duration-300 animate-in fade-in duration-200",
+        effectiveCollapsed ? "left-0 lg:left-20" : "left-0 lg:left-64"
+      )}
+    >
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-[1600px] max-h-full flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#1C2643] text-white flex items-center justify-center font-black shadow-md shrink-0">
               <FileText className="w-5 h-5 text-emerald-400" />
@@ -695,7 +846,7 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
         </div>
 
         {/* Toolbar & Search */}
-        <div className="px-6 py-3 bg-white border-b border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="px-6 py-3 bg-white border-b border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
           <div className="relative w-full sm:w-80">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
@@ -711,7 +862,7 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
         </div>
 
         {/* Table Content */}
-        <div className="flex-1 overflow-auto p-4 custom-scrollbar">
+        <div className="flex-1 min-h-0 overflow-auto p-4 custom-scrollbar">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3 text-slate-400">
               <Loader2 className="w-8 h-8 animate-spin text-[#1C2643]" />
@@ -766,7 +917,7 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
                       >
                         <td className="px-4 py-3.5 text-[11px] font-bold text-slate-500">{proposal.id_lead || "-"}</td>
                         <td className="px-4 py-3.5 text-[11px] font-medium text-slate-500">{proposal.ade || "-"}</td>
-                        <td className="px-4 py-3.5 text-[11px] font-bold text-slate-700 uppercase bg-blue-50/20">{proposal.nome_corretor || "-"}</td>
+                        <td className="px-4 py-3.5 text-[11px] font-bold text-slate-700 uppercase bg-blue-50/20">{proposal.nome_corretor || proposal.corretor || "-"}</td>
                         <td className="px-4 py-3.5 text-[11px] font-bold text-slate-600 uppercase bg-indigo-50/20">{proposal.equipe || "-"}</td>
                         <td className="px-4 py-3.5 text-[11px] font-bold text-slate-600 uppercase bg-amber-50/20">{proposal.estagiario_colaborador_nome || "-"}</td>
                         <td className="px-4 py-3.5 text-[11px] font-medium text-slate-500">{proposal.cliente_cpf || "-"}</td>
@@ -790,6 +941,7 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

@@ -1235,6 +1235,9 @@ export function TicketAtendimento({ ticket, onMessageSent, onMarginsSaved, onMar
       toast.dismiss(loadingToast)
     }
 
+    const rawTicketOrigem = String(ticket.origin || "").trim().toUpperCase()
+    const resolvedTicketOrigem = (rawTicketOrigem && rawTicketOrigem !== "KANBAN" && rawTicketOrigem !== "SISTEMA") ? rawTicketOrigem : ""
+
     const params = new URLSearchParams({
       nome: ticket.client || "",
       cpf: ticket.cpf || "",
@@ -1242,7 +1245,7 @@ export function TicketAtendimento({ ticket, onMessageSent, onMarginsSaved, onMar
       idLead: ticket.matricula || ticket.id,
       idChamado: ticket.id || "",
       matricula: ticket.matricula || "",
-      origem: "KANBAN",
+      origem: resolvedTicketOrigem,
       origem_lead: ticket.origin || "",
       tel1: ticket.phone || "",
       tel2: ticket.phone_2 || "",

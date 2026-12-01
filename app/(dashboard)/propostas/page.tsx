@@ -777,7 +777,7 @@ export default function ProposalsPage() {
 
       // Identificar de forma exata e rigorosa (CPF + Mesmo Operador/Corretor/Estagiário) as propostas com rastro no Kanban em qualquer status
       const uniqueCpfs = Array.from(new Set(allProposals.map(p => (p.cliente_cpf || "").replace(/\D/g, "")).filter(Boolean)))
-      const fichasPorCpf = new Map<string, Array<{ id: string; operador_id?: string; operador_nome?: string }>>()
+      const fichasPorCpf = new Map<string, Array<{ id: string; operador_id?: string; operador_nome?: string; origem?: string | null; metadata?: any; updated_at?: string }>>()
 
       if (uniqueCpfs.length > 0) {
         try {
@@ -794,7 +794,7 @@ export default function ProposalsPage() {
             cpfChunks.map(chunk =>
               supabase
                 .from("kanban_fichas")
-                .select("id, cliente_cpf, operador_id, operador_nome")
+                .select("id, cliente_cpf, operador_id, operador_nome, origem, metadata, updated_at")
                 .in("cliente_cpf", chunk)
             )
           )
@@ -853,16 +853,10 @@ export default function ProposalsPage() {
         }
       })
 
-      // Atualizar em segundo plano no banco as propostas identificadas que ainda não tenham origem KANBAN
-      const idsParaAtualizar = allProposals
-        .filter(p => idsComRastroKanban.has(String(p.id_lead).trim()) && p.origem !== 'KANBAN')
-        .map(p => String(p.id_lead).trim())
-
-      if (idsParaAtualizar.length > 0) {
-        for (let i = 0; i < idsParaAtualizar.length; i += 100) {
-          const chunk = idsParaAtualizar.slice(i, i + 100)
-          supabase.from('propostas').update({ origem: 'KANBAN' }).in('id_lead', chunk).then(() => {})
-        }
+      const normalizeValidOrigem = (val: unknown): string => {
+        const upper = String(val || "").trim().toUpperCase()
+        if (!upper || upper === "KANBAN" || upper === "SISTEMA") return ""
+        return upper
       }
 
       const formattedData = allProposals.map((p: Proposal) => {
@@ -885,9 +879,30 @@ export default function ProposalsPage() {
 
         const hasRastroKanban = idsComRastroKanban.has(String(p.id_lead).trim()) || String(p.origem || "").toUpperCase().includes("KANBAN")
 
+        let resolvedOrigem = normalizeValidOrigem(p.origem)
+        if (!resolvedOrigem) {
+          const cCpf = (p.cliente_cpf || "").replace(/\D/g, "")
+          const fichas = (fichasPorCpf.get(cCpf) || []).slice().sort((a, b) => {
+            const ta = a.updated_at ? new Date(a.updated_at).getTime() : 0
+            const tb = b.updated_at ? new Date(b.updated_at).getTime() : 0
+            return tb - ta
+          })
+          const pCorretorId = String(p.corretor_id || "").toLowerCase().trim()
+          const pEstagiarioId = String(p.estagiario_colaborador_id || "").toLowerCase().trim()
+          const matchingFicha = fichas.find(f => {
+            const fOpId = String(f.operador_id || "").toLowerCase().trim()
+            const fOrigem = normalizeValidOrigem(f.origem || f.metadata?.origem)
+            return Boolean(fOrigem && fOpId && (fOpId === pCorretorId || fOpId === pEstagiarioId))
+          }) || fichas.find(f => Boolean(normalizeValidOrigem(f.origem || f.metadata?.origem)))
+
+          if (matchingFicha) {
+            resolvedOrigem = normalizeValidOrigem(matchingFicha.origem || matchingFicha.metadata?.origem)
+          }
+        }
+
         return {
           ...p,
-          origem: hasRastroKanban ? "KANBAN" : p.origem,
+          origem: resolvedOrigem || p.origem,
           is_from_kanban: hasRastroKanban,
           status: normalizedStatus,
           nome_corretor: p.corretor || userDetails?.nome || '-',
@@ -1352,6 +1367,7 @@ export default function ProposalsPage() {
         { header: 'ESTAGIÁRIO', key: 'estagiario', width: 30 },
         { header: 'CPF CLIENTE', key: 'cpf', width: 20 },
         { header: 'NOME CLIENTE', key: 'cliente', width: 35 },
+        { header: 'ORIGEM DO CLIENTE', key: 'origem_cliente', width: 25 },
         { header: 'BANCO', key: 'banco', width: 15 },
         { header: 'CONVÊNIO', key: 'convenio', width: 20 },
         { header: 'TIPO OPERAÇÃO', key: 'tipo', width: 20 },
@@ -1366,6 +1382,8 @@ export default function ProposalsPage() {
       // Add rows
       filteredProposals.forEach(p => {
         const obsTexto = getFormattedObservation(p);
+        const rawOrigem = String(p.origem || '').trim().toUpperCase();
+        const origemCliente = rawOrigem && rawOrigem !== 'KANBAN' && rawOrigem !== 'SISTEMA' ? rawOrigem : '-';
 
         worksheet.addRow({
           id_lead: p.id_lead,
@@ -1375,6 +1393,7 @@ export default function ProposalsPage() {
           estagiario: p.estagiario_colaborador_nome || '-',
           cpf: p.cliente_cpf,
           cliente: p.nome_cliente,
+          origem_cliente: origemCliente,
           banco: p.banco,
           convenio: p.convenio,
           tipo: p.tipo_operacao,

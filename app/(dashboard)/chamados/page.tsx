@@ -2232,6 +2232,8 @@ export default function TicketsPage() {
     } finally {
       toast.dismiss(loadingToast)
     }
+    const rawTicketOrigem = String(ticket.origem || "").trim().toUpperCase();
+    const resolvedTicketOrigem = (rawTicketOrigem && rawTicketOrigem !== "KANBAN" && rawTicketOrigem !== "SISTEMA") ? rawTicketOrigem : "";
     const params = new URLSearchParams({
       nome: ticket.cliente_nome,
       cpf: ticket.cliente_cpf,
@@ -2239,7 +2241,7 @@ export default function TicketsPage() {
       idLead: ticket.matricula || ticket.id.toString(),
       idChamado: ticket.id.toString(),
       matricula: ticket.matricula || "",
-      origem: "KANBAN",
+      origem: resolvedTicketOrigem,
       origem_lead: ticket.origem || "",
       tel1: ticket.cliente_telefone || "",
       tel2: ticket.cliente_telefone_2 || "",

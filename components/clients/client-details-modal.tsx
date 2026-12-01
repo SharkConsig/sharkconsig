@@ -2047,6 +2047,13 @@ export function ClientDetailsModal({
     const resolvedConvenio = getConvenioParam(clientType)
     const reg = activeRegistration || allRegs[activeRegIndex] || ({} as Registration)
 
+    const rawOrigem = (clienteOrigem && clienteOrigem !== "KANBAN" && clienteOrigem !== "SISTEMA")
+      ? clienteOrigem
+      : ((client as any)?.origem || "")
+    const normalizedOrigem = rawOrigem && !["KANBAN", "SISTEMA"].includes(String(rawOrigem).trim().toUpperCase())
+      ? String(rawOrigem).trim().toUpperCase()
+      : ""
+
     const initialData = {
       nome: client.nome || "NOME NÃO INFORMADO",
       cpf: (client.cpf || cpf || "").replace(/\D/g, ""),
@@ -2055,7 +2062,7 @@ export function ClientDetailsModal({
       tel1: (client.telefone_1 || "").replace(/\D/g, ""),
       tel2: (client.telefone_2 || "").replace(/\D/g, ""),
       tel3: (client.telefone_3 || "").replace(/\D/g, ""),
-      origem: "kanban",
+      origem: normalizedOrigem,
       convenio: resolvedConvenio
     }
 

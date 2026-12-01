@@ -284,7 +284,7 @@ export function AdminDashboard({
   const showPartnership = !isEstagio && !isCorretor && (
     userRole === 'administrador' ||
     userRole === 'desenvolvedor' ||
-    userRole === 'supervisor' ||
+    userRole.includes('supervisor') ||
     userRole === 'operacional' ||
     userRole === 'monitoramento' ||
     perfil?.role === 'MONITORAMENTO'
@@ -3779,7 +3779,7 @@ export function AdminDashboard({
                     {brokerRankings.map((rank, idx) => {
                       const isUser = rank.corretor_id === perfil?.id
                       const position = idx + 1
-                      const isSupervisorRow = rank.funcao?.toLowerCase() === "supervisor"
+                      const isSupervisorRow = (rank.funcao || "").toLowerCase().includes("supervisor")
                       const isGroupRow = rank.corretor_id === 'ESTAGIL_AND_PJ'
                       const isExpanded = !!expandedSupervisorIds[rank.corretor_id]
                       return (

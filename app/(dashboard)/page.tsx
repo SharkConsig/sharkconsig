@@ -74,12 +74,25 @@ const parseDateSafe = (dateVal?: string | Date | null) => {
       const [y, m, d] = trimmed.split('-').map(Number)
       return new Date(y, m - 1, d, 12, 0, 0)
     }
+    const brMatch = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/)
+    if (brMatch) {
+      const [, dd, mm, yyyy, hh = '12', mi = '00', ss = '00'] = brMatch
+      return new Date(Number(yyyy), Number(mm) - 1, Number(dd), Number(hh), Number(mi), Number(ss))
+    }
     const parsed = new Date(trimmed.replace(' ', 'T'))
     if (!isNaN(parsed.getTime())) return parsed
   }
   const d = new Date(dateVal)
   return isNaN(d.getTime()) ? null : d
 }
+
+const normalizeProposalStatus = (status?: string | null) =>
+  String(status || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ")
 
 interface ProposalSummary {
   id_lead: string
@@ -641,7 +654,7 @@ export const getRemainingBusinessDays = () => {
   const year = now.getFullYear()
   const month = now.getMonth()
   const today = now.getDate()
-  const lastDay = new Date(year, month + 1, 0).getDate()
+  const lastDay = (year === 2026 && month === 11) ? 18 : new Date(year, month + 1, 0).getDate()
   
   // Cálculo da Páscoa (Algoritmo de Meeus/Jones/Butcher)
   const a = year % 19
@@ -746,10 +759,10 @@ export default function DashboardPage() {
   const { user, perfil, isCorretor, isAdmin, isOperational, isDeveloper, isRecursosHumanos } = useAuth()
   const userRoleNormalized = (perfil?.role || perfil?.funcao || "").trim().toLowerCase()
   const isUserMonitoramento = userRoleNormalized === 'monitoramento'
-  const isUserSupervisor = userRoleNormalized === 'supervisor'
+  const isUserSupervisor = userRoleNormalized.includes('supervisor')
   const isUserOperacional = userRoleNormalized === 'operacional' || userRoleNormalized === 'administrativo'
   const isUserAdmin = isAdmin || userRoleNormalized === 'administrador' || userRoleNormalized === 'admin' || userRoleNormalized === 'desenvolvedor' || (perfil?.funcao || "").trim().toLowerCase() === 'administrador'
-  const isSupervisor = perfil?.role === 'Supervisor' || perfil?.role === 'Operacional' || perfil?.role === 'Administrativo' || perfil?.role === 'Administrador' || perfil?.role === 'Desenvolvedor' || perfil?.role === 'Monitoramento' || perfil?.role === 'MONITORAMENTO' || isAdmin || isDeveloper
+  const isSupervisor = perfil?.role === 'Supervisor' || (perfil?.role || '').toLowerCase().includes('supervisor') || (perfil?.funcao || '').toLowerCase().includes('supervisor') || perfil?.role === 'Operacional' || perfil?.role === 'Administrativo' || perfil?.role === 'Administrador' || perfil?.role === 'Desenvolvedor' || perfil?.role === 'Monitoramento' || perfil?.role === 'MONITORAMENTO' || isAdmin || isDeveloper
   const isEstagio = perfil?.role?.toLowerCase() === 'estágio' || perfil?.role?.toLowerCase() === 'estagio'
   const isPJ = (perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || perfil?.role?.toLowerCase() === 'pj' || perfil?.id === '77af8a7b-7cc2-43dd-b24d-b8a1e92c4639'
   const { isCollapsed } = useSidebar()
@@ -950,7 +963,7 @@ export default function DashboardPage() {
 
       // Custom range for Supervisor and Admin and Operational and Recursos Humanos and Estagio
       const customStart = (isSupervisor || isAdmin || isOperational || isRecursosHumanos || isEstagio) && startDate ? new Date(startDate + 'T00:00:00') : null
-      const customEnd = (isSupervisor || isAdmin || isOperational || isRecursosHumanos || isEstagio) && endDate ? new Date(endDate + 'T23:59:59') : null
+      const customEnd = (isSupervisor || isAdmin || isOperational || isRecursosHumanos || isEstagio) && endDate ? new Date(endDate + 'T23:59:59.999') : null
 
       const startOfWeek = new Date()
       startOfWeek.setHours(0, 0, 0, 0)
@@ -1116,15 +1129,23 @@ export default function DashboardPage() {
         "PÓS-VENDA REALIZADA"
       ]
       const inProcessStatuses = [
-        "ANDAMENTO / AGUARDANDO PAGAMENTO", 
-        "COM INCONSISTÊNCIA NO BANCO", 
-        "COM INCONSISTÊNCIA NO BANCO / AGUARDANDO OPERACIONAL"
+        "ANDAMENTO / AGUARDANDO PAGAMENTO",
+        "ANDAMENTO/AGUARDANDO PAGAMENTO",
+        "COM INCONSISTÊNCIA NO BANCO",
+        "COM INCONSISTÊNCIA NO BANCO / AGUARDANDO OPERACIONAL",
+        "COM INCONSISTÊNCIA NO BANCO AGUARDANDO OPERACIONAL",
+        "INCONSISTÊNCIA RESOLVIDA",
+        "AGUARDANDO DIGITAÇÃO OPERACIONAL",
+        "COM INCONSISTÊNCIA / AGUARDANDO OPERACIONAL",
+        "PORTABILIDADE"
       ]
 
       const opStatuses = [
         'AGUARDANDO DIGITAÇÃO OPERACIONAL',
         'COM INCONSISTÊNCIA / AGUARDANDO OPERACIONAL',
-        'COM INCONSISTÊNCIA NO BANCO / AGUARDANDO OPERACIONAL'
+        'COM INCONSISTÊNCIA NO BANCO / AGUARDANDO OPERACIONAL',
+        'COM INCONSISTÊNCIA NO BANCO AGUARDANDO OPERACIONAL',
+        'INCONSISTÊNCIA RESOLVIDA'
       ]
 
       // Fetch users early to locate Jorge and team
@@ -1149,15 +1170,14 @@ export default function DashboardPage() {
         .from("propostas")
         .select("id_lead, nome_cliente, valor_producao, valor_operacao, updated_at, data_pago_cliente, status, corretor_id, estagiario_colaborador_id")
         .in("status", paidStatuses)
-        .gte("updated_at", filterStartISO)
-      
-      if (customEnd) {
-        userPaidQuery = userPaidQuery.lte("updated_at", customEnd.toISOString())
-      }
+        .or(`updated_at.gte.${filterStartISO},data_pago_cliente.gte.${filterStartISO}`)
 
       if (isCorretor && targetCorretorId && typeof targetCorretorId === 'string' && targetCorretorId.trim() !== '') {
         userPaidQuery = userPaidQuery.or(`corretor_id.eq.${targetCorretorId},estagiario_colaborador_id.eq.${targetCorretorId}`)
       }
+      userPaidQuery = userPaidQuery
+        .order("updated_at", { ascending: false })
+        .order("id", { ascending: true })
 
       let userPaid: any[] = []
       try {
@@ -1180,6 +1200,8 @@ export default function DashboardPage() {
               .select("id, status, valor_producao, estagiario_colaborador_id, corretor_id, nome_cliente, banco, convenio, tipo_operacao, created_at, updated_at, data_pago_cliente, intervencao_operacional, intervencao_operacional_id, intervencao_motivo")
               .in("status", paidStatuses)
               .or(`estagiario_colaborador_id.eq.${targetInternId},corretor_id.eq.${targetInternId},intervencao_operacional_id.eq.${targetInternId},intervencao_motivo.ilike.%${targetInternId}%`)
+              .order("updated_at", { ascending: false })
+              .order("id", { ascending: true })
             internProposals = await fetchAll(internQuery)
           }
 
@@ -1279,9 +1301,11 @@ export default function DashboardPage() {
         if (targetSupervisorId || isPrivilegedStatsUser || isUserMonitoramento) {
           const team = isPrivilegedStatsUser
             ? allUsers.filter((u: User) => {
-                const isPJ = (u.regime_contratacao || "").trim().toLowerCase() === 'pj' || (u.funcao || "").trim().toLowerCase() === 'pj'
+                const regime = (u.regime_contratacao || "").trim().toLowerCase()
                 const func = (u.funcao || "").trim().toLowerCase()
-                const isAllowedFuncao = ['corretor', 'supervisor', 'estágio', 'estagio', 'processo seletivo', 'gerente', 'administrador', 'admin', 'desenvolvedor', 'operacional'].includes(func) || isUserAdminRole(u)
+                const role = (u.role || "").trim().toLowerCase()
+                const isPJ = regime === 'pj' || regime.includes('pj') || func === 'pj' || func.includes('pj') || role === 'pj' || role.includes('pj')
+                const isAllowedFuncao = ['corretor', 'supervisor', 'estágio', 'estagio', 'processo seletivo', 'gerente', 'administrador', 'admin', 'desenvolvedor', 'operacional', 'administrativo', 'monitoramento'].includes(func) || func.includes('supervisor') || isUserAdminRole(u)
                 return (isAllowedFuncao || isPJ) && u.status?.toUpperCase() !== 'INATIVO'
               })
             : isUserMonitoramento
@@ -1303,6 +1327,7 @@ export default function DashboardPage() {
               })
           const validTeamIds = team.map((m: User) => m.id).filter(id => Boolean(id && typeof id === 'string' && id.trim() !== ''))
           const teamIds = validTeamIds
+          const validTeamNames = team.map((m: User) => (m.nome || "").trim()).filter(Boolean)
 
           // Ensure we always fetch at least the full current month for MTD calculations, and the week and month of the selected filter to avoid missing entries
           const datesToCompare = [startOfCurrentMonth, targetMonthStart, targetWeekStart]
@@ -1310,42 +1335,60 @@ export default function DashboardPage() {
           const queryStartDate = new Date(Math.min(...datesToCompare.map(d => d.getTime())))
           const queryStart = queryStartDate.toISOString()
           
-          const activeStatuses = Array.from(new Set([...inProcessStatuses, ...opStatuses]))
-          const activeStatusList = activeStatuses.map(s => `"${s}"`).join(",")
+          const inProcessStatusOrClause =
+            "status.ilike.%andamento%,status.ilike.%inconsist%,status.ilike.%portabilidade%,status.ilike.%operacional%"
+          const buildTeamNameIlikeClause = (names: string[]) =>
+            names
+              .map((n) => n.replace(/[,()"%_*]/g, "").trim())
+              .filter(Boolean)
+              .map((n) => `corretor.ilike.%${n}%`)
+              .join(",")
 
           // Fetch proposals for the team (or all if admin/operational/monitoramento) with graceful fallback if intervention columns do not exist yet in DB
           let teamProposals: any[] = []
           try {
             let teamProposalsQuery = supabase
               .from("propostas")
-              .select("corretor_id, valor_producao, valor_operacao, tipo_operacao, status, updated_at, created_at, data_pago_cliente, estagiario_colaborador_id, estagiario_colaborador_nome, intervencao_operacional, intervencao_operacional_id, intervencao_operacional_nome, intervencao_motivo")
+              .select("corretor_id, corretor, equipe, valor_producao, valor_operacao, tipo_operacao, status, updated_at, created_at, data_pago_cliente, estagiario_colaborador_id, estagiario_colaborador_nome, intervencao_operacional, intervencao_operacional_id, intervencao_operacional_nome, intervencao_motivo")
 
             if (!isPrivilegedStatsUser && !isUserMonitoramento && validTeamIds.length > 0) {
-              teamProposalsQuery = teamProposalsQuery.or(`corretor_id.in.(${validTeamIds.join(",")}),estagiario_colaborador_id.in.(${validTeamIds.join(",")}),intervencao_operacional_id.in.(${validTeamIds.join(",")}),intervencao_operacional.eq.true`)
+              const teamNamesIlike = buildTeamNameIlikeClause(validTeamNames)
+              const teamNameFilter = teamNamesIlike ? `,${teamNamesIlike}` : ""
+              teamProposalsQuery = teamProposalsQuery.or(`corretor_id.in.(${validTeamIds.join(",")}),estagiario_colaborador_id.in.(${validTeamIds.join(",")}),intervencao_operacional_id.in.(${validTeamIds.join(",")}),intervencao_operacional.eq.true${teamNameFilter}`)
             }
 
-            teamProposalsQuery = teamProposalsQuery.or(`updated_at.gte.${queryStart},created_at.gte.${queryStart},data_pago_cliente.gte.${queryStart},status.in.(${activeStatusList})`)
+            teamProposalsQuery = teamProposalsQuery
+              .or(`updated_at.gte.${queryStart},created_at.gte.${queryStart},data_pago_cliente.gte.${queryStart},${inProcessStatusOrClause}`)
+              .order("updated_at", { ascending: false })
+              .order("id", { ascending: true })
             teamProposals = await fetchAll(teamProposalsQuery)
           } catch (colErr: any) {
             console.warn("Error fetching team proposals with interventions, trying fallback:", colErr?.message || colErr)
             try {
               let fallbackQuery = supabase
                 .from("propostas")
-                .select("corretor_id, valor_producao, valor_operacao, tipo_operacao, status, updated_at, created_at, data_pago_cliente, estagiario_colaborador_id, estagiario_colaborador_nome")
+                .select("corretor_id, corretor, equipe, valor_producao, valor_operacao, tipo_operacao, status, updated_at, created_at, data_pago_cliente, estagiario_colaborador_id, estagiario_colaborador_nome")
 
               if (!isPrivilegedStatsUser && !isUserMonitoramento && validTeamIds.length > 0) {
-                fallbackQuery = fallbackQuery.or(`corretor_id.in.(${validTeamIds.join(",")}),estagiario_colaborador_id.in.(${validTeamIds.join(",")})`)
+                const teamNamesIlike = buildTeamNameIlikeClause(validTeamNames)
+                const teamNameFilter = teamNamesIlike ? `,${teamNamesIlike}` : ""
+                fallbackQuery = fallbackQuery.or(`corretor_id.in.(${validTeamIds.join(",")}),estagiario_colaborador_id.in.(${validTeamIds.join(",")})${teamNameFilter}`)
               }
 
-              fallbackQuery = fallbackQuery.or(`updated_at.gte.${queryStart},created_at.gte.${queryStart},status.in.(${activeStatusList})`)
+              fallbackQuery = fallbackQuery
+                .or(`updated_at.gte.${queryStart},created_at.gte.${queryStart},${inProcessStatusOrClause}`)
+                .order("updated_at", { ascending: false })
+                .order("id", { ascending: true })
               teamProposals = await fetchAll(fallbackQuery)
             } catch (fallbackErr: any) {
               console.warn("Fallback query also failed, using simplified query:", fallbackErr?.message || fallbackErr)
               try {
                 let simpleQuery = supabase
                   .from("propostas")
-                  .select("corretor_id, valor_producao, valor_operacao, tipo_operacao, status, updated_at, created_at, data_pago_cliente")
-                  .gte("updated_at", queryStart)
+                  .select("corretor_id, corretor, equipe, valor_producao, valor_operacao, tipo_operacao, status, updated_at, created_at, data_pago_cliente, estagiario_colaborador_id, estagiario_colaborador_nome")
+                  .or(`updated_at.gte.${queryStart},created_at.gte.${queryStart},${inProcessStatusOrClause}`)
+                  .order("updated_at", { ascending: false })
+                  .order("id", { ascending: true })
                 teamProposals = await fetchAll(simpleQuery)
               } catch (simpleErr) {
                 console.error("Simple proposals fetch also failed:", simpleErr)
@@ -1422,6 +1465,7 @@ export default function DashboardPage() {
         }
 
         const rawBrokerMetrics: Record<string, { totalPaid: number, countPaid: number, totalInProcess: number, countInProcess: number, totalToday: number, countToday: number }> = {}
+        const rawSupervisorDirectMetrics: Record<string, { totalPaid: number, countPaid: number, totalInProcess: number, countInProcess: number, totalToday: number, countToday: number }> = {}
         const mtdPaidByUser: Record<string, number> = {}
 
         // Initialize everyone stable with 0
@@ -1442,6 +1486,14 @@ export default function DashboardPage() {
             totalToday: 0, 
             countToday: 0 
           }
+          rawSupervisorDirectMetrics[u.id] = {
+            totalPaid: 0,
+            countPaid: 0,
+            totalInProcess: 0,
+            countInProcess: 0,
+            totalToday: 0,
+            countToday: 0
+          }
           brokerColaboracoes[u.id] = {
             propria: {
               totalPaid: 0, countPaid: 0, totalInProcess: 0, countInProcess: 0, totalToday: 0, countToday: 0
@@ -1450,8 +1502,40 @@ export default function DashboardPage() {
           }
         })
 
+        const normalizeUserName = (name?: string | null) =>
+          String(name || "")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+        const allUsersByNameMap = new Map<string, User>()
+        allUsers.forEach((u: User) => {
+          const norm = normalizeUserName(u.nome)
+          if (norm && !allUsersByNameMap.has(norm)) {
+            allUsersByNameMap.set(norm, u)
+          }
+        })
+        const findUserByCorretorName = (rawName?: string | null): User | undefined => {
+          const norm = normalizeUserName(rawName)
+          if (!norm) return undefined
+          const exact = allUsersByNameMap.get(norm)
+          if (exact) return exact
+          if (norm.length >= 4) {
+            const candidates = allUsers.filter((u: User) => {
+              if (u.status?.toUpperCase() === "INATIVO") return false
+              const uNorm = normalizeUserName(u.nome)
+              return uNorm !== "" && (uNorm.startsWith(norm) || norm.startsWith(uNorm))
+            })
+            if (candidates.length === 1) return candidates[0]
+          }
+          return undefined
+        }
+
         teamProposals?.forEach((curr: { 
           corretor_id: string, 
+          corretor?: string | null,
+          equipe?: string | null,
           valor_producao: string | number, 
           valor_operacao?: string | number,
           tipo_operacao?: string,
@@ -1478,15 +1562,24 @@ export default function DashboardPage() {
             pjCalculatedVal = numericValOp * 0.09
           }
 
-          const brokerId = curr.corretor_id || ""
-
-          const brokerUser = allUsers.find((u: User) => u.id === brokerId)
+          const rawBrokerId = (curr.corretor_id || "").trim()
+          const matchedBrokerById = rawBrokerId ? allUsersByIdMap.get(rawBrokerId) : undefined
+          const matchedBrokerByName = findUserByCorretorName(curr.corretor)
+          const brokerUser =
+            matchedBrokerByName &&
+            (!matchedBrokerById ||
+              matchedBrokerById.status?.toUpperCase() === "INATIVO" ||
+              normalizeUserName(matchedBrokerById.nome) !== normalizeUserName(curr.corretor))
+              ? matchedBrokerByName
+              : (matchedBrokerById || matchedBrokerByName)
+          const brokerId = brokerUser?.id || rawBrokerId
           const isIntern = brokerUser?.funcao === 'Estágio' || 
                            brokerUser?.funcao === 'Estagio' || 
                            brokerUser?.funcao === 'Processo Seletivo' || 
                            brokerUser?.funcao === 'PROCESSO SELETIVO'
           // Lista de beneficiários e divisão percentual da proposta (exclui supervisor automaticamente quando aplicável ou usa participantes definidos)
-          const split = resolveProposalInterventionSplit(curr, getUserById)
+          const currForSplit = brokerId !== rawBrokerId ? { ...curr, corretor_id: brokerId } : curr
+          const split = resolveProposalInterventionSplit(currForSplit, getUserById)
           const hasIntervention = split.isActive
           const beneficiaryIds: string[] = split.participants
             .filter((p) => p.factor > 0)
@@ -1504,10 +1597,20 @@ export default function DashboardPage() {
           // Use data_pago_cliente if available, otherwise fall back to updated_at for payment date
           const effectivePaymentDate = curr.data_pago_cliente ? (parseDateSafe(curr.data_pago_cliente) || updatedDate) : updatedDate
           
-          const isPaid = paidStatuses.includes(curr.status)
-          const isInProcess = inProcessStatuses.includes(curr.status)
-          const isOpInProcess = opStatuses.includes(curr.status)
-          const isCancelled = curr.status === "CANCELADO"
+          const normalizedStatus = normalizeProposalStatus(curr.status)
+          const isPaid = paidStatuses.some(s => normalizeProposalStatus(s) === normalizedStatus)
+          const isInProcess = inProcessStatuses.some(s => normalizeProposalStatus(s) === normalizedStatus)
+          const isOpInProcess = opStatuses.some(s => normalizeProposalStatus(s) === normalizedStatus)
+          const isCancelled = normalizedStatus === "CANCELADO"
+
+          const hasInternBeneficiary = beneficiaryIds.some((id) => {
+            const u = allUsersByIdMap.get(id)
+            if (!u) return false
+            const uRegime = (u.regime_contratacao || "").trim().toLowerCase()
+            const uFunc = (u.funcao || "").trim().toLowerCase()
+            if (uRegime === 'clt' || uRegime.includes('clt')) return false
+            return uFunc === 'estágio' || uFunc === 'estagio' || uFunc === 'processo seletivo' || uRegime === 'estágio' || uRegime === 'estagio'
+          })
 
           // Check if it's a retroactive payment (paid in a month prior to the current visible month)
           // We use startOfMonth as the threshold for current month activity
@@ -1590,7 +1693,12 @@ export default function DashboardPage() {
             if (isEffectiveInProcess) {
               teamInProcessValueCalc += contractProductionVal
               teamInProcessCountCalc += 1
-              if (curr.status === "COM INCONSISTÊNCIA NO BANCO" || curr.status === "COM INCONSISTÊNCIA NO BANCO / AGUARDANDO OPERACIONAL") {
+              if (
+                normalizedStatus === "COM INCONSISTENCIA NO BANCO" ||
+                normalizedStatus === "COM INCONSISTENCIA NO BANCO / AGUARDANDO OPERACIONAL" ||
+                normalizedStatus === "COM INCONSISTENCIA NO BANCO AGUARDANDO OPERACIONAL" ||
+                normalizedStatus === "INCONSISTENCIA RESOLVIDA"
+              ) {
                 teamPendingInconsistencyValueCalc += contractProductionVal
                 teamPendingInconsistencyCountCalc += 1
               }
@@ -1647,6 +1755,10 @@ export default function DashboardPage() {
                 rawBrokerMetrics[bId].totalPaid += bRawVal
                 rawBrokerMetrics[bId].countPaid += 1
               }
+              if (rawSupervisorDirectMetrics[bId] && !hasInternBeneficiary) {
+                rawSupervisorDirectMetrics[bId].totalPaid += bRawVal
+                rawSupervisorDirectMetrics[bId].countPaid += 1
+              }
 
               if (!brokerOperations[bId]) {
                 brokerOperations[bId] = { paid: {}, inProcess: {}, today: {} }
@@ -1676,6 +1788,10 @@ export default function DashboardPage() {
               if (rawBrokerMetrics[bId]) {
                 rawBrokerMetrics[bId].totalInProcess += bRawVal
                 rawBrokerMetrics[bId].countInProcess += 1
+              }
+              if (rawSupervisorDirectMetrics[bId] && !hasInternBeneficiary) {
+                rawSupervisorDirectMetrics[bId].totalInProcess += bRawVal
+                rawSupervisorDirectMetrics[bId].countInProcess += 1
               }
 
               if (!brokerOperations[bId]) {
@@ -1711,6 +1827,10 @@ export default function DashboardPage() {
               if (rawBrokerMetrics[bId]) {
                 rawBrokerMetrics[bId].totalToday += bRawVal
                 rawBrokerMetrics[bId].countToday += 1
+              }
+              if (rawSupervisorDirectMetrics[bId] && !hasInternBeneficiary) {
+                rawSupervisorDirectMetrics[bId].totalToday += bRawVal
+                rawSupervisorDirectMetrics[bId].countToday += 1
               }
 
               if (!brokerOperations[bId]) {
@@ -1938,23 +2058,24 @@ export default function DashboardPage() {
         sortedRankings = individualCompetitors.map((m: User) => {
           const userFunc = (m.funcao || "").trim().toLowerCase()
           const userRole = (m.role || "").trim().toLowerCase()
-          const isSupervisorUser = userFunc === "supervisor" || userRole === "supervisor"
+          const isSupervisorUser = userFunc.includes("supervisor") || userRole.includes("supervisor")
 
           if (isSupervisorUser) {
+            const supDirect = rawSupervisorDirectMetrics[m.id] || { totalPaid: 0, countPaid: 0, totalInProcess: 0, countInProcess: 0, totalToday: 0, countToday: 0 }
             return {
               corretor_id: m.id,
               nome: m.nome,
               avatar_url: m.avatar_url || m.foto_campanha_url || undefined,
               funcao: m.funcao || "Supervisor",
-              totalPaid: estagiariosTotalPaid,
-              countPaid: estagiariosCountPaid,
-              totalInProcess: estagiariosTotalInProcess,
-              countInProcess: estagiariosCountInProcess,
-              totalToday: estagiariosTotalToday,
-              countToday: estagiariosCountToday,
-              approvedTicketsCount: estagiariosApprovedTickets,
+              totalPaid: estagiariosTotalPaid + supDirect.totalPaid,
+              countPaid: estagiariosCountPaid + supDirect.countPaid,
+              totalInProcess: estagiariosTotalInProcess + supDirect.totalInProcess,
+              countInProcess: estagiariosCountInProcess + supDirect.countInProcess,
+              totalToday: estagiariosTotalToday + supDirect.totalToday,
+              countToday: estagiariosCountToday + supDirect.countToday,
+              approvedTicketsCount: estagiariosApprovedTickets + (approvedTicketsByUser[m.id] || 0),
               colaboracoes: {
-                propria: { totalPaid: 0, countPaid: 0, totalInProcess: 0, countInProcess: 0, totalToday: 0, countToday: 0 },
+                propria: supDirect,
                 estagiarios: estagiariosListOnly
               }
             }
@@ -2058,7 +2179,7 @@ export default function DashboardPage() {
         allUsers.forEach((u: User) => {
           const uFunc = (u.funcao || "").trim().toLowerCase()
           const uRole = (u.role || "").trim().toLowerCase()
-          const isSup = uFunc === 'supervisor' || uRole === 'supervisor'
+          const isSup = uFunc.includes('supervisor') || uRole.includes('supervisor')
           const indCfg =
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             fetchedGoalsConfigs.find((g: any) => g.tipo === 'corretor' && g.alvo_id === u.id && g.ativo !== false) ||
@@ -2104,11 +2225,9 @@ export default function DashboardPage() {
             .from("propostas")
             .select("corretor_id, valor_producao, updated_at, data_pago_cliente, intervencao_operacional, intervencao_operacional_id, estagiario_colaborador_id, intervencao_motivo")
             .in("status", paidStatuses)
-            .gte("updated_at", filterStartISO)
-          
-          if (customEnd) {
-            rankingQuery = rankingQuery.lte("updated_at", customEnd.toISOString())
-          }
+            .or(`updated_at.gte.${filterStartISO},data_pago_cliente.gte.${filterStartISO}`)
+            .order("updated_at", { ascending: false })
+            .order("id", { ascending: true })
 
           allPaid = await fetchAll(rankingQuery)
         } catch (rErr: any) {
@@ -2118,11 +2237,9 @@ export default function DashboardPage() {
               .from("propostas")
               .select("corretor_id, valor_producao, updated_at, data_pago_cliente")
               .in("status", paidStatuses)
-              .gte("updated_at", filterStartISO)
-            
-            if (customEnd) {
-              fallbackRanking = fallbackRanking.lte("updated_at", customEnd.toISOString())
-            }
+              .or(`updated_at.gte.${filterStartISO},data_pago_cliente.gte.${filterStartISO}`)
+              .order("updated_at", { ascending: false })
+              .order("id", { ascending: true })
 
             allPaid = await fetchAll(fallbackRanking)
           } catch (fallbackRankErr) {
@@ -2571,7 +2688,7 @@ export default function DashboardPage() {
       // 4. Fetch Admin specific stats - Only if Admin, Developer, Recursos Humanos, Supervisor, Monitoramento, or Operacional
       try {
         const userRoleForStats = (perfil?.role || perfil?.funcao || "").trim().toUpperCase();
-        const showCompleteStats = isUserAdmin || isAdmin || isDeveloper || isRecursosHumanos || userRoleForStats === 'SUPERVISOR' || userRoleForStats === 'MONITORAMENTO' || userRoleForStats === 'OPERACIONAL' || userRoleForStats === 'ADMINISTRADOR';
+        const showCompleteStats = isUserAdmin || isAdmin || isDeveloper || isRecursosHumanos || userRoleForStats.includes('SUPERVISOR') || userRoleForStats === 'MONITORAMENTO' || userRoleForStats === 'OPERACIONAL' || userRoleForStats === 'ADMINISTRADOR';
 
         if (showCompleteStats) {
           const now = new Date()
@@ -2591,6 +2708,8 @@ export default function DashboardPage() {
             .select('valor_producao, updated_at, data_pago_cliente')
             .in('status', paidStatuses)
             .or(`updated_at.gte.${startOfYearISO},data_pago_cliente.gte.${startOfYearISO}`)
+            .order('updated_at', { ascending: false })
+            .order('id', { ascending: true })
           
           const annualProposals = await fetchAll(annualQuery)
 
@@ -4859,7 +4978,7 @@ export default function DashboardPage() {
                             {rankings.map((rank, idx) => {
                               const isUser = rank.corretor_id === perfil?.id
                               const position = idx + 1
-                              const isSupervisorRow = rank.funcao?.toLowerCase() === 'supervisor'
+                              const isSupervisorRow = (rank.funcao || '').toLowerCase().includes('supervisor')
                               const isGroupRow = rank.corretor_id === 'ESTAGIL_AND_PJ'
                               const isExpanded = !!expandedSupervisorIds[rank.corretor_id]
                               return (
