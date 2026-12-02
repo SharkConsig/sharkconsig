@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useEffect, useCallback, useMemo } from "react"
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -253,9 +253,11 @@ export default function ProposalsPage() {
   const [endDate, setEndDate] = useState("")
   const [dateFilterType, setDateFilterType] = useState<"DIGITACAO" | "PAGAMENTO">("DIGITACAO")
   const [expandedProposalId, setExpandedProposalId] = useState<string | null>(null)
+  const expandedProposalIdRef = useRef<string | null>(null)
   const [expandedProposalDetailsMap, setExpandedProposalDetailsMap] = useState<Record<string, Proposal>>({})
 
   useEffect(() => {
+    expandedProposalIdRef.current = expandedProposalId
     if (!expandedProposalId) return
     let isCancelled = false
     supabase
@@ -734,6 +736,14 @@ export default function ProposalsPage() {
   const fetchProposals = async (isSilent = false) => {
     if (!perfil) return
     if (!isSilent) setIsLoading(true)
+    const currentExpandedId = expandedProposalIdRef.current
+    const expandedDetailPromise = currentExpandedId
+      ? supabase
+          .from('propostas')
+          .select('*')
+          .eq('id_lead', currentExpandedId)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null })
     try {
       // Fetch users list to map missing names and handle supervisor filtering
       interface UserSummary {
@@ -964,6 +974,18 @@ export default function ProposalsPage() {
           equipe: finalEquipe
         }
       })
+
+      const expandedDetailRes = await expandedDetailPromise
+      if (expandedProposalIdRef.current === currentExpandedId) {
+        if (currentExpandedId && expandedDetailRes?.data) {
+          setExpandedProposalDetailsMap(prev => ({
+            ...prev,
+            [currentExpandedId]: expandedDetailRes.data as Proposal
+          }))
+        } else if (!currentExpandedId) {
+          setExpandedProposalDetailsMap({})
+        }
+      }
 
       setProposals(formattedData)
     } catch (error: unknown) {
