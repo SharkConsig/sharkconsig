@@ -502,11 +502,11 @@ export default function PerfilCandidatosPage() {
     }
   }, [abaAtiva, candidatoAtivoId, candidatoAtivoToken, candidatoAtivoStatus, candidatoAtivoTemDetalhe])
 
-  // Métricas dos cards (refletem o intervalo de datas aplicado)
-  const total = candidatosNoPeriodo.length
-  const concluidos = candidatosNoPeriodo.filter(c => c.status === "concluido").length
-  const pendentes = candidatosNoPeriodo.filter(c => c.status === "pendente").length
-  const expirados = candidatosNoPeriodo.filter(c => c.status === "expirado").length
+  // Métricas dos cards (refletem todos os filtros aplicados)
+  const total = candidatosFiltrados.length
+  const concluidos = candidatosFiltrados.filter(c => c.status === "concluido").length
+  const pendentes = candidatosFiltrados.filter(c => c.status === "pendente").length
+  const expirados = candidatosFiltrados.filter(c => c.status === "expirado").length
 
   return (
     <div className="min-h-screen bg-white text-slate-900 pb-16 flex flex-col">
