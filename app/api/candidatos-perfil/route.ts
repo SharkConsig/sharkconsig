@@ -72,6 +72,8 @@ export async function GET(request: Request) {
       }
 
       const perfilVisto = Boolean(candidato.perfil_visto === true || candidato.respostas?.perfil_visto === true)
+      const turno = String(candidato.turno || candidato.respostas?.turno || "").trim()
+      const turnoOutros = String(candidato.turno_outros || candidato.respostas?.turno_outros || "").trim()
 
       return NextResponse.json(
         {
@@ -80,7 +82,9 @@ export async function GET(request: Request) {
             ...candidato,
             status: statusFinal,
             perfilCalculado,
-            perfil_visto: perfilVisto
+            perfil_visto: perfilVisto,
+            turno,
+            turno_outros: turnoOutros
           }
         },
         { headers: { "Cache-Control": "no-store, max-age=0" } }
@@ -95,7 +99,7 @@ export async function GET(request: Request) {
       const { data, error } = await supabaseAdmin
         .from("perfil_candidatos")
         .select(
-          "id, nome, email, telefone, cargo_pretendido, token_acesso, status, utilizado, data_expiracao, data_conclusao, created_at, arquetipo_primario, arquetipo_secundario, perfil_visto_json:respostas->perfil_visto"
+          "id, nome, email, telefone, cargo_pretendido, token_acesso, status, utilizado, data_expiracao, data_conclusao, created_at, arquetipo_primario, arquetipo_secundario, perfil_visto_json:respostas->perfil_visto, turno_json:respostas->>turno, turno_outros_json:respostas->>turno_outros"
         )
         .order("created_at", { ascending: false })
 
@@ -129,6 +133,8 @@ export async function GET(request: Request) {
       const perfilVisto = Boolean(
         c.perfil_visto === true || c.perfil_visto_json === true || c.respostas?.perfil_visto === true
       )
+      const turno = String(c.turno || c.turno_json || c.respostas?.turno || "").trim()
+      const turnoOutros = String(c.turno_outros || c.turno_outros_json || c.respostas?.turno_outros || "").trim()
 
       return {
         id: c.id,
@@ -144,7 +150,9 @@ export async function GET(request: Request) {
         created_at: c.created_at,
         arquetipo_primario: c.arquetipo_primario || null,
         arquetipo_secundario: c.arquetipo_secundario || null,
-        perfil_visto: perfilVisto
+        perfil_visto: perfilVisto,
+        turno,
+        turno_outros: turnoOutros
       }
     })
 
@@ -351,6 +359,80 @@ export async function PATCH(request: Request) {
       }
 
       return NextResponse.json({ success: true, visto: novoVisto })
+    }
+
+    if (action === "atualizar_turno") {
+      const turnoLimpo = typeof body.turno === "string" ? body.turno.trim() : ""
+      const turnoOutrosLimpo =
+        turnoLimpo === "OUTROS" && typeof body.turno_outros === "string"
+          ? body.turno_outros.trim()
+          : ""
+
+      try {
+        const supabaseAdmin = createAdminClient()
+
+        let query = supabaseAdmin.from("perfil_candidatos").select("id, respostas")
+        if (id) {
+          query = query.eq("id", id)
+        } else if (token) {
+          query = query.eq("token_acesso", token)
+        }
+        const { data: cand } = await query.maybeSingle()
+
+        const respostasAtuais = (cand?.respostas && typeof cand.respostas === "object") ? { ...cand.respostas } : {}
+        if (turnoLimpo) {
+          respostasAtuais.turno = turnoLimpo
+        } else {
+          delete respostasAtuais.turno
+        }
+        if (turnoOutrosLimpo) {
+          respostasAtuais.turno_outros = turnoOutrosLimpo
+        } else {
+          delete respostasAtuais.turno_outros
+        }
+
+        let updateQuery = supabaseAdmin
+          .from("perfil_candidatos")
+          .update({
+            respostas: respostasAtuais,
+            updated_at: agora.toISOString()
+          })
+        if (id) {
+          updateQuery = updateQuery.eq("id", id)
+        } else if (token) {
+          updateQuery = updateQuery.eq("token_acesso", token)
+        }
+        await updateQuery
+
+        try {
+          let colQuery = supabaseAdmin
+            .from("perfil_candidatos")
+            .update({ turno: turnoLimpo || null, turno_outros: turnoOutrosLimpo || null })
+          if (id) colQuery = colQuery.eq("id", id)
+          else if (token) colQuery = colQuery.eq("token_acesso", token)
+          await colQuery
+        } catch (_) {}
+      } catch (dbErr) {
+        console.warn("[API Candidatos Perfil PATCH] Erro ao registrar turno no banco:", dbErr)
+      }
+
+      for (const [k, v] of fallbackCandidatosStore.entries()) {
+        if (v.id === id || v.token_acesso === token) {
+          const resp = (v.respostas && typeof v.respostas === "object") ? { ...v.respostas } : {}
+          if (turnoLimpo) resp.turno = turnoLimpo
+          else delete resp.turno
+          if (turnoOutrosLimpo) resp.turno_outros = turnoOutrosLimpo
+          else delete resp.turno_outros
+          v.respostas = resp
+          ;(v as any).turno = turnoLimpo
+          ;(v as any).turno_outros = turnoOutrosLimpo
+          v.updated_at = agora.toISOString()
+          fallbackCandidatosStore.set(k, v)
+          break
+        }
+      }
+
+      return NextResponse.json({ success: true, turno: turnoLimpo, turno_outros: turnoOutrosLimpo })
     }
 
     return NextResponse.json({ success: false, error: "Ação não reconhecida" }, { status: 400 })

@@ -298,33 +298,6 @@ export function StatusPropostaModal({ isOpen, onClose, proposal, onStatusUpdate 
                 </div>
               )}
             </div>
-
-            {proposal.status === "COM INCONSISTÊNCIA / AGUARDANDO OPERACIONAL" && (
-              <div className="mt-6 space-y-4">
-                <div className="grid grid-cols-2 border-b border-slate-100 pb-1">
-                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">Motivo da Inconsistência</span>
-                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-tight">Data da Inconsistência</span>
-                </div>
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4 py-2 border-b border-slate-50 last:border-0">
-                    <div className="text-[10px] font-bold text-slate-500 uppercase leading-relaxed">
-                      VERIFICAR SE CLIENTE TEM OUTRO NÚMERO DE TELEFONE. POIS ESSE TA NO NAO PERTUBE NO PAULISTA
-                    </div>
-                    <div className="text-[10px] font-medium text-slate-400">
-                      28/04/2026 às 09:32:51 por: 6411 - DAIANY HORSTMANN
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-4 py-2 border-b border-slate-50 last:border-0">
-                    <div className="text-[10px] font-bold text-slate-500 uppercase leading-relaxed">
-                      Incompleto-inconsistencia-resolvida: Inconsistência Resolvida
-                    </div>
-                    <div className="text-[10px] font-medium text-slate-400">
-                      28/04/2026 às 09:20:46 por: 1981 - JORGE FABRÍCIO MARQUES SIQUEIRA
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Sessão Ações */}

@@ -7521,32 +7521,135 @@ export default function KanbanPage() {
 
     const q = listSearch.trim().toLowerCase()
     if (!q) return result
+
+    const hasTrailingSpace = /\s+$/.test(listSearch)
+    const normalizeText = (s: string) =>
+      s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    const normPhone = (raw: string) => {
+      let d = raw.replace(/\D/g, "")
+      if (d.length >= 12 && d.startsWith("55")) d = d.slice(2)
+      if (d.length >= 11 && d.startsWith("0")) d = d.slice(1)
+      return d
+    }
+
+    const qNorm = normalizeText(q)
+    const hasLetters = /[a-z]/i.test(qNorm)
+    const qTokens = hasLetters ? qNorm.split(/[^a-z0-9]+/).filter(Boolean) : []
     const qDigits = q.replace(/\D/g, "")
+
+    const hasCpfPunct =
+      q.includes(".") ||
+      /^\d{1,3}(?:\.\d{3}){2}-?\d{0,2}$/.test(q) ||
+      /^\d{9}-\d{1,2}$/.test(q) ||
+      /^\d{3}-\d{1,2}$/.test(q)
+    const hasPhonePunct =
+      /[()+]/.test(q) ||
+      /^\d{2}\s+\d/.test(q) ||
+      /^\d{4,5}-\d{4}$/.test(q)
+
+    const allowCpf = !hasLetters && !hasPhonePunct && qDigits.length > 0 && qDigits.length <= 11
+    const qPhone = !hasLetters && !hasCpfPunct ? normPhone(qDigits) : ""
+    const allowPhone = qPhone.length >= 4 && qPhone.length <= 11
+    const qDdd = qPhone.length >= 10 ? qPhone.slice(0, 2) : ""
+    const qBody = qPhone.length >= 10 ? qPhone.slice(2) : ""
+    const qLast8 = qPhone.length >= 8 ? qPhone.slice(-8) : ""
+
     return result.filter(t => {
-      const nome = (t.cliente_nome || "").toLowerCase()
-      const cpf = (t.cliente_cpf || "").replace(/\D/g, "")
-      const meta = parseMetadata(t.descricao)
-      const allPhones = [
-        t.cliente_telefone,
-        t.cliente_telefone_2,
-        t.cliente_telefone_3,
-        meta.cliente_telefone,
-        meta.cliente_telefone_2,
-        meta.cliente_telefone_3,
-        ...(Array.isArray(t.telefones) ? t.telefones : []),
-        ...(Array.isArray(meta.telefones) ? meta.telefones.map((x: any) => typeof x === "string" ? x : x?.numero) : [])
-      ].map(p => typeof p === "string" ? p.replace(/\D/g, "") : "").filter(Boolean)
+      if (hasLetters) {
+        if (qTokens.length === 0) return false
+        const nomeNorm = normalizeText(t.cliente_nome || "")
+        if (!nomeNorm) return false
+        const nomeWords = nomeNorm.split(/[^a-z0-9]+/).filter(Boolean)
+        if (nomeWords.length === 0) return false
 
-      const matchesPhone = qDigits.length >= 4 && allPhones.some(p => 
-        p.includes(qDigits) || 
-        qDigits.includes(p) || 
-        (qDigits.length >= 8 && p.slice(-8) === qDigits.slice(-8))
-      )
+        let usedMask = 0
+        for (let i = 0; i < qTokens.length; i++) {
+          const tok = qTokens[i]
+          const isExact = i < qTokens.length - 1 || hasTrailingSpace
+          let matchedIdx = -1
+          for (let j = 0; j < nomeWords.length; j++) {
+            if ((usedMask & (1 << j)) !== 0) continue
+            const w = nomeWords[j]
+            if (isExact ? w === tok : w.startsWith(tok)) {
+              matchedIdx = j
+              break
+            }
+          }
+          if (matchedIdx === -1) return false
+          usedMask |= 1 << matchedIdx
+        }
+        return true
+      }
 
-      return (
-        nome.includes(q) ||
-        (qDigits && (cpf.includes(qDigits) || matchesPhone))
-      )
+      if (allowCpf) {
+        const cpfRaw = (t.cliente_cpf || "").replace(/\D/g, "")
+        if (cpfRaw) {
+          const cpfPadded = cpfRaw.padStart(11, "0")
+          if (qDigits.length === 11) {
+            if (cpfPadded === qDigits || cpfRaw === qDigits) return true
+          } else if (hasCpfPunct) {
+            const cpfFormatted =
+              cpfPadded.length === 11
+                ? `${cpfPadded.slice(0, 3)}.${cpfPadded.slice(3, 6)}.${cpfPadded.slice(6, 9)}-${cpfPadded.slice(9, 11)}`
+                : ""
+            if (
+              cpfFormatted.includes(q) ||
+              cpfPadded.startsWith(qDigits) ||
+              cpfRaw.startsWith(qDigits)
+            ) {
+              return true
+            }
+          } else {
+            if (cpfPadded.startsWith(qDigits) || cpfRaw.startsWith(qDigits)) {
+              return true
+            }
+          }
+        }
+      }
+
+      if (allowPhone) {
+        const meta = parseMetadata(t.descricao)
+        const rawPhones = [
+          t.cliente_telefone,
+          t.cliente_telefone_2,
+          t.cliente_telefone_3,
+          meta.cliente_telefone,
+          meta.cliente_telefone_2,
+          meta.cliente_telefone_3,
+          ...(Array.isArray(t.telefones) ? t.telefones : []),
+          ...(Array.isArray(meta.telefones)
+            ? meta.telefones.map((x: any) => (typeof x === "string" ? x : x?.numero))
+            : [])
+        ]
+
+        for (let i = 0; i < rawPhones.length; i++) {
+          const raw = rawPhones[i]
+          if (typeof raw !== "string" || !raw) continue
+          const p = normPhone(raw)
+          if (p.length < 8) continue
+
+          if (qPhone.length === 11) {
+            if (p.length === 11 && p === qPhone) return true
+            if (p.length === 10 && p.slice(0, 2) === qDdd && p.slice(2) === qLast8) return true
+            if (p.length === 9 && p === qBody) return true
+            if (p.length === 8 && p === qLast8) return true
+          } else if (qPhone.length === 10) {
+            if (p.length === 10 && p === qPhone) return true
+            if (p.length === 11 && p.slice(0, 2) === qDdd && p.slice(-8) === qLast8) return true
+            if (p.length === 8 && p === qLast8) return true
+            if (p.length === 9 && p.slice(-8) === qLast8) return true
+          } else if (qPhone.length === 9) {
+            if ((p.length === 9 || p.length === 11) && p.slice(-9) === qPhone) return true
+            if ((p.length === 8 || p.length === 10) && qPhone.startsWith("9") && p.slice(-8) === qPhone.slice(1)) return true
+          } else if (qPhone.length === 8) {
+            if (p.slice(-8) === qPhone) return true
+          } else {
+            if (p.includes(qPhone)) return true
+          }
+        }
+      }
+
+      return false
     })
   }, [listSearch, selectedCollaboratorIds, usersList, cltCollaborators])
 

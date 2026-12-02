@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useAuth } from "@/context/auth-context"
 import { Header } from "@/components/layout/header"
 import {
@@ -66,6 +66,8 @@ interface CandidatoItem {
   respostas?: Record<string, any> & { questionario_inicial?: QuestionarioInicialCandidato }
   perfilCalculado?: PerfilCalculado | null
   perfil_visto?: boolean
+  turno?: string | null
+  turno_outros?: string | null
 }
 
 function salvarCacheLeveCandidatos(lista: CandidatoItem[]) {
@@ -84,6 +86,7 @@ export default function PerfilCandidatosPage() {
   const [candidatos, setCandidatos] = useState<CandidatoItem[]>([])
   const [filtroStatus, setFiltroStatus] = useState<"TODOS" | "concluido" | "ja_vistos" | "nao_vistos" | "pendente" | "expirado">("TODOS")
   const [filtroCargo, setFiltroCargo] = useState<string>("TODOS")
+  const [filtroTurno, setFiltroTurno] = useState<string>("TODOS")
   const [filtroDataInicio, setFiltroDataInicio] = useState<string>("")
   const [filtroDataFim, setFiltroDataFim] = useState<string>("")
   const [termoBusca, setTermoBusca] = useState("")
@@ -122,6 +125,74 @@ export default function PerfilCandidatosPage() {
       })
     } catch (err) {
       console.error("Erro ao registrar status visto no banco:", err)
+    }
+  }
+
+  const turnoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const ultimoTurnoSalvoRef = useRef<string>("")
+
+  const enviarPatchTurno = async (id: string, token: string, turno: string, turnoOutros: string) => {
+    const chave = `${id || token}|${turno}|${turnoOutros}`
+    if (ultimoTurnoSalvoRef.current === chave) return
+    ultimoTurnoSalvoRef.current = chave
+    try {
+      await fetch("/api/candidatos-perfil", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          token,
+          action: "atualizar_turno",
+          turno,
+          turno_outros: turnoOutros
+        })
+      })
+    } catch (err) {
+      console.error("Erro ao registrar turno no banco:", err)
+    }
+  }
+
+  const atualizarTurnoCandidato = (
+    candidato: CandidatoItem,
+    novoTurno: string,
+    novoTurnoOutros: string,
+    immediate = false
+  ) => {
+    if (!candidato) return
+    const id = candidato.id
+    const token = candidato.token_acesso
+    const outrosFinal = novoTurno === "OUTROS" ? novoTurnoOutros : ""
+
+    setCandidatos((prev) => {
+      const atualizada = prev.map((c) => {
+        if ((id && c.id === id) || (token && c.token_acesso === token)) {
+          return {
+            ...c,
+            turno: novoTurno,
+            turno_outros: outrosFinal,
+            respostas: c.respostas
+              ? { ...c.respostas, turno: novoTurno, turno_outros: outrosFinal }
+              : c.respostas
+          }
+        }
+        return c
+      })
+      salvarCacheLeveCandidatos(atualizada)
+      return atualizada
+    })
+
+    if (turnoSaveTimerRef.current) {
+      clearTimeout(turnoSaveTimerRef.current)
+      turnoSaveTimerRef.current = null
+    }
+
+    if (immediate) {
+      enviarPatchTurno(id, token, novoTurno, outrosFinal)
+    } else {
+      turnoSaveTimerRef.current = setTimeout(() => {
+        turnoSaveTimerRef.current = null
+        enviarPatchTurno(id, token, novoTurno, outrosFinal)
+      }, 450)
     }
   }
 
@@ -366,6 +437,9 @@ export default function PerfilCandidatosPage() {
     const matchCargo =
       filtroCargo === "TODOS" ||
       (c.cargo_pretendido && c.cargo_pretendido.toLowerCase().trim() === filtroCargo.toLowerCase().trim())
+    const matchTurno =
+      filtroTurno === "TODOS" ||
+      (c.turno && c.turno.trim().toUpperCase() === filtroTurno)
     const buscaNorm = termoBusca.toLowerCase().trim()
     const matchBusca =
       !buscaNorm ||
@@ -373,7 +447,7 @@ export default function PerfilCandidatosPage() {
       c.email.toLowerCase().includes(buscaNorm) ||
       (c.cargo_pretendido && c.cargo_pretendido.toLowerCase().includes(buscaNorm))
 
-    return matchStatus && matchCargo && matchBusca
+    return matchStatus && matchCargo && matchTurno && matchBusca
   })
 
   // Candidato atualmente inspecionado
@@ -564,7 +638,9 @@ export default function PerfilCandidatosPage() {
                         : "bg-slate-100 text-slate-700 hover:bg-slate-200 border-transparent"
                     )}
                   >
-                    <option value="TODOS" className="text-slate-900 bg-white">Cargo / Vaga Pretendida</option>
+                    <option value="TODOS" className="text-slate-900 bg-white">
+                      {filtroCargo !== "TODOS" ? "Limpar filtro (Todos)" : "Cargo / Vaga Pretendida"}
+                    </option>
                     <option value="Estágio" className="text-slate-900 bg-white">Estágio</option>
                     <option value="Corretor" className="text-slate-900 bg-white">Corretor</option>
                     <option value="Supervisor" className="text-slate-900 bg-white">Supervisor</option>
@@ -572,34 +648,85 @@ export default function PerfilCandidatosPage() {
                     <option value="Recursos Humanos" className="text-slate-900 bg-white">Recursos Humanos</option>
                     <option value="Outro" className="text-slate-900 bg-white">Outro</option>
                   </select>
-                  <ChevronDown className={cn(
-                    "w-3.5 h-3.5 absolute right-2 pointer-events-none transition-colors",
-                    filtroCargo !== "TODOS" ? "text-white" : "text-slate-500"
-                  )} />
+                  {filtroCargo !== "TODOS" ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setFiltroCargo("TODOS")
+                      }}
+                      title="Desmarcar filtro de cargo"
+                      aria-label="Desmarcar filtro de cargo"
+                      className="absolute right-1.5 p-0.5 rounded hover:bg-white/20 text-white transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 absolute right-2 pointer-events-none text-slate-500 transition-colors" />
+                  )}
                 </div>
 
-                <button
-                  onClick={() => setFiltroStatus("concluido")}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer",
-                    filtroStatus === "concluido"
-                      ? "bg-[#0F172B] text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                {/* Filtro por Situação */}
+                <div className="relative inline-flex items-center shrink-0">
+                  <select
+                    value={
+                      filtroStatus === "concluido" ||
+                      filtroStatus === "ja_vistos" ||
+                      filtroStatus === "pendente" ||
+                      filtroStatus === "expirado"
+                        ? filtroStatus
+                        : "TODOS"
+                    }
+                    onChange={e =>
+                      setFiltroStatus(
+                        e.target.value as "TODOS" | "concluido" | "ja_vistos" | "pendente" | "expirado"
+                      )
+                    }
+                    aria-label="Situação"
+                    className={cn(
+                      "px-3 py-1.5 pr-7 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer appearance-none border",
+                      filtroStatus === "concluido" ||
+                        filtroStatus === "ja_vistos" ||
+                        filtroStatus === "pendente" ||
+                        filtroStatus === "expirado"
+                        ? "bg-[#0F172B] text-white border-[#0F172B]"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200 border-transparent"
+                    )}
+                  >
+                    <option value="TODOS" className="text-slate-900 bg-white">
+                      {filtroStatus === "concluido" ||
+                      filtroStatus === "ja_vistos" ||
+                      filtroStatus === "pendente" ||
+                      filtroStatus === "expirado"
+                        ? "Limpar filtro (Todas)"
+                        : "Situação"}
+                    </option>
+                    <option value="concluido" className="text-slate-900 bg-white">Concluídos</option>
+                    <option value="ja_vistos" className="text-slate-900 bg-white">Já Vistos</option>
+                    <option value="pendente" className="text-slate-900 bg-white">Pendentes</option>
+                    <option value="expirado" className="text-slate-900 bg-white">Expirados</option>
+                  </select>
+                  {filtroStatus === "concluido" ||
+                  filtroStatus === "ja_vistos" ||
+                  filtroStatus === "pendente" ||
+                  filtroStatus === "expirado" ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setFiltroStatus("TODOS")
+                      }}
+                      title="Desmarcar filtro de situação"
+                      aria-label="Desmarcar filtro de situação"
+                      className="absolute right-1.5 p-0.5 rounded hover:bg-white/20 text-white transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 absolute right-2 pointer-events-none text-slate-500 transition-colors" />
                   )}
-                >
-                  Concluídos
-                </button>
-                <button
-                  onClick={() => setFiltroStatus("ja_vistos")}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer",
-                    filtroStatus === "ja_vistos"
-                      ? "bg-[#0F172B] text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  )}
-                >
-                  Já Vistos
-                </button>
+                </div>
+
                 <button
                   onClick={() => setFiltroStatus("nao_vistos")}
                   className={cn(
@@ -611,28 +738,45 @@ export default function PerfilCandidatosPage() {
                 >
                   Não Vistos
                 </button>
-                <button
-                  onClick={() => setFiltroStatus("pendente")}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer",
-                    filtroStatus === "pendente"
-                      ? "bg-[#0F172B] text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+
+                {/* Filtro por Turno ao lado direito de Não Vistos */}
+                <div className="relative inline-flex items-center shrink-0">
+                  <select
+                    value={filtroTurno}
+                    onChange={e => setFiltroTurno(e.target.value)}
+                    aria-label="Turno"
+                    className={cn(
+                      "px-3 py-1.5 pr-7 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer appearance-none border",
+                      filtroTurno !== "TODOS"
+                        ? "bg-[#0F172B] text-white border-[#0F172B]"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200 border-transparent"
+                    )}
+                  >
+                    <option value="TODOS" className="text-slate-900 bg-white">
+                      {filtroTurno !== "TODOS" ? "Limpar filtro (Todos)" : "Turno"}
+                    </option>
+                    <option value="REP TESTE" className="text-slate-900 bg-white">REP TESTE</option>
+                    <option value="TURNO INCOMPATÍVEL" className="text-slate-900 bg-white">TURNO INCOMPATÍVEL</option>
+                    <option value="SEM INTERESSE" className="text-slate-900 bg-white">SEM INTERESSE</option>
+                    <option value="OUTROS" className="text-slate-900 bg-white">OUTROS</option>
+                  </select>
+                  {filtroTurno !== "TODOS" ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setFiltroTurno("TODOS")
+                      }}
+                      title="Desmarcar filtro de turno"
+                      aria-label="Desmarcar filtro de turno"
+                      className="absolute right-1.5 p-0.5 rounded hover:bg-white/20 text-white transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 absolute right-2 pointer-events-none text-slate-500 transition-colors" />
                   )}
-                >
-                  Pendentes
-                </button>
-                <button
-                  onClick={() => setFiltroStatus("expirado")}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer",
-                    filtroStatus === "expirado"
-                      ? "bg-[#0F172B] text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  )}
-                >
-                  Expirados
-                </button>
+                </div>
 
                 {/* Filtro por Intervalo de Datas (Início e Fim) */}
                 <div
@@ -715,6 +859,30 @@ export default function PerfilCandidatosPage() {
                           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-700">
                             {c.cargo_pretendido || "Candidato"}
                           </span>
+                          {c.turno && (() => {
+                            const textoTurno =
+                              c.turno === "OUTROS"
+                                ? (c.turno_outros?.trim() || "OUTROS")
+                                : c.turno
+                            const classeTurno =
+                              c.turno === "REP TESTE"
+                                ? "bg-indigo-100 text-indigo-800 border border-indigo-200"
+                                : c.turno === "TURNO INCOMPATÍVEL"
+                                ? "bg-orange-100 text-orange-800 border border-orange-200"
+                                : c.turno === "SEM INTERESSE"
+                                ? "bg-rose-100 text-rose-800 border border-rose-200"
+                                : "bg-cyan-100 text-cyan-800 border border-cyan-200"
+                            return (
+                              <span
+                                className={cn(
+                                  "px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider",
+                                  classeTurno
+                                )}
+                              >
+                                {textoTurno}
+                              </span>
+                            )
+                          })()}
                           <span
                             className={cn(
                               "px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider",
@@ -1037,6 +1205,56 @@ export default function PerfilCandidatosPage() {
                         >
                           {candidatoAtivo.respostas.questionario_inicial.compatibilidade_horarios || "—"}
                         </p>
+                      </div>
+                    </div>
+
+                    {/* Campo TURNO logo abaixo do container com as respostas */}
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+                      <label className="text-[11px] font-black uppercase tracking-wider text-slate-500 block">
+                        TURNO
+                      </label>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <div className="relative w-full sm:w-64 shrink-0">
+                          <select
+                            value={candidatoAtivo.turno || ""}
+                            onChange={(e) => {
+                              const novoTurno = e.target.value
+                              const novoOutros = novoTurno === "OUTROS" ? (candidatoAtivo.turno_outros || "") : ""
+                              atualizarTurnoCandidato(candidatoAtivo, novoTurno, novoOutros, true)
+                            }}
+                            aria-label="Turno"
+                            className="w-full px-3 py-2 pr-8 text-xs font-bold bg-white rounded-xl border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-slate-900 appearance-none cursor-pointer"
+                          >
+                            <option value="">Selecione...</option>
+                            <option value="REP TESTE">REP TESTE</option>
+                            <option value="TURNO INCOMPATÍVEL">TURNO INCOMPATÍVEL</option>
+                            <option value="SEM INTERESSE">SEM INTERESSE</option>
+                            <option value="OUTROS">OUTROS</option>
+                          </select>
+                          <ChevronDown className="w-4 h-4 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
+
+                        {candidatoAtivo.turno === "OUTROS" && (
+                          <input
+                            type="text"
+                            placeholder="Especifique o turno..."
+                            value={candidatoAtivo.turno_outros || ""}
+                            onChange={(e) => {
+                              atualizarTurnoCandidato(candidatoAtivo, "OUTROS", e.target.value, false)
+                            }}
+                            onBlur={(e) => {
+                              atualizarTurnoCandidato(candidatoAtivo, "OUTROS", e.target.value, true)
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault()
+                                atualizarTurnoCandidato(candidatoAtivo, "OUTROS", (e.target as HTMLInputElement).value, true)
+                                ;(e.target as HTMLInputElement).blur()
+                              }
+                            }}
+                            className="w-full flex-1 px-3 py-2 text-xs font-semibold bg-white rounded-xl border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-slate-900"
+                          />
+                        )}
                       </div>
                     </div>
                   </div>
