@@ -2015,12 +2015,20 @@ export function SimulationModal({ isOpen, onClose, client, registrations, perfil
                     ? registrations[activeRegIndex] 
                     : (registrations && registrations[0] ? registrations[0] : null);
                   const currentOrgaoCalc = orgaoCliente || (activeRegForCalc ? resolveOrgao(activeRegForCalc) : "");
+                  const currentMatriculaCalc = String(
+                    activeRegForCalc?.numero_matricula ||
+                    (activeRegForCalc as any)?.matricula ||
+                    (activeRegForCalc as any)?.identificacao ||
+                    (client as any)?.matricula ||
+                    ""
+                  ).trim();
                   return (
                     <CalculadoraPage 
                       clientMargins={getClientMargins()} 
                       isEmbedded={true} 
                       client={client}
                       orgao={currentOrgaoCalc}
+                      matricula={currentMatriculaCalc}
                       onProposalSaved={onProposalSaved}
                     />
                   );

@@ -27,6 +27,7 @@ import {
 import { useAuth } from "@/context/auth-context"
 import { cn } from "@/lib/utils"
 import { supabase } from "@/lib/supabase"
+import { toPng } from "html-to-image"
 import { uploadCommercialProposalToStorage } from "@/lib/propostas-comerciais-storage"
 import { Header } from "@/components/layout/header"
 
@@ -366,10 +367,11 @@ interface CalculadoraPageProps {
   isEmbedded?: boolean;
   client?: any;
   orgao?: string;
+  matricula?: string;
   onProposalSaved?: () => void;
 }
 
-export default function CalculadoraPage({ clientMargins, isEmbedded, client: passedClient, orgao: passedOrgao, onProposalSaved }: CalculadoraPageProps = {}) {
+export default function CalculadoraPage({ clientMargins, isEmbedded, client: passedClient, orgao: passedOrgao, matricula: passedMatricula, onProposalSaved }: CalculadoraPageProps = {}) {
   const { perfil, isAdmin, isSupervisor, isDeveloper } = useAuth()
   const canChangeTheme = Boolean(isAdmin || isSupervisor || isDeveloper || perfil?.role === 'Administrador' || perfil?.role === 'Supervisor')
   const [resultTheme, setResultTheme] = useState<'clean' | 'vip' | 'ticket' | 'compact'>('clean')
@@ -506,6 +508,24 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
   const [showCompareModal, setShowCompareModal] = useState<boolean>(false)
   const [selectedCompareTerms, setSelectedCompareTerms] = useState<number[]>([24, 48, 72])
   const [compareWarning, setCompareWarning] = useState<string | null>(null)
+  const [compareMode, setCompareMode] = useState<"planos" | "comparativo_b" | "comparativo_b_supervisor">("planos")
+  const [isGeneratingComparativoB, setIsGeneratingComparativoB] = useState<boolean>(false)
+  const comparativoBRef = useRef<HTMLDivElement | null>(null)
+  const [comparativoBHeight, setComparativoBHeight] = useState<number>(0)
+
+  useEffect(() => {
+    const isComparativoBMode = compareMode === "comparativo_b" || compareMode === "comparativo_b_supervisor"
+    if (!showCompareModal || !isComparativoBMode || !comparativoBRef.current) return
+    const el = comparativoBRef.current
+    const updateHeight = () => {
+      const h = el.offsetHeight
+      if (h > 0) setComparativoBHeight((prev) => (prev !== h ? h : prev))
+    }
+    updateHeight()
+    const ro = new ResizeObserver(updateHeight)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [showCompareModal, compareMode])
 
   // Portabilidade da Liberação Inputs & State
   const [novaTaxaInput, setNovaTaxaInput] = useState<string>("")
@@ -979,6 +999,7 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
 
   const handleOpenCompareModal = () => {
     setCompareWarning(null)
+    setCompareMode("planos")
     const termsAvailable = planosAmortizacao.map((p) => p.term)
     const roundCoef = Math.round(coeficiente * 100000) / 100000
     const isSpecialCoef = roundCoef >= 0.039 && roundCoef <= 0.0455
@@ -1010,6 +1031,9 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
 
   const handleToggleCompareTerm = (term: number) => {
     setCompareWarning(null)
+    if (compareMode === "comparativo_b" || compareMode === "comparativo_b_supervisor") {
+      setCompareMode("planos")
+    }
     if (selectedCompareTerms.includes(term)) {
       if (selectedCompareTerms.length <= 2) {
         setCompareWarning("Selecione pelo menos 2 planos para comparação.")
@@ -1022,6 +1046,38 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
         return
       }
       setSelectedCompareTerms((prev) => [...prev, term].sort((a, b) => a - b))
+    }
+  }
+
+  const handleGerarComparativoB = async () => {
+    if (!comparativoBRef.current || isGeneratingComparativoB) return
+    setIsGeneratingComparativoB(true)
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      const dataUrl = await toPng(comparativoBRef.current, {
+        quality: 1.0,
+        pixelRatio: 2,
+        cacheBust: true,
+        width: 780,
+        height: comparativoBRef.current.offsetHeight,
+        style: {
+          transform: "none",
+          margin: "0"
+        }
+      })
+      const baseName = (clienteNome.trim() || passedClient?.nome || "simulacao")
+        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .toLowerCase()
+      const link = document.createElement("a")
+      const filePrefix = compareMode === "comparativo_b_supervisor" ? "comparativo_b_supervisor" : "comparativo_b"
+      link.download = `${filePrefix}_${baseName || "proposta"}.png`
+      link.href = dataUrl
+      link.click()
+    } catch (err) {
+      console.error("Erro ao gerar imagem Comparativo B:", err)
+    } finally {
+      setIsGeneratingComparativoB(false)
     }
   }
 
@@ -3999,10 +4055,23 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
 
       {/* COMPARATIVE MODAL (COMPARAR PLANOS DE AMORTIZAÇÃO) */}
       {showCompareModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-5xl w-full p-6 border border-slate-200 shadow-2xl space-y-6 my-auto max-h-[90vh] flex flex-col">
+        <div
+          className={cn(
+            "fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center overflow-y-auto",
+            !isEmbedded ? "pt-20 lg:pt-24 pb-4 px-4" : "p-4"
+          )}
+        >
+          <div
+            className={cn(
+              "bg-white rounded-2xl w-full border border-slate-200 shadow-2xl my-auto flex flex-col",
+              !isEmbedded ? "max-h-[calc(100vh-6rem)] lg:max-h-[calc(100vh-7rem)]" : "max-h-[90vh]",
+              (compareMode === "comparativo_b" || compareMode === "comparativo_b_supervisor")
+                ? "max-w-2xl p-4 sm:p-5 space-y-3"
+                : "max-w-5xl p-6 space-y-6"
+            )}
+          >
             {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+            <div className={cn("flex items-center justify-between border-b border-slate-100", (compareMode === "comparativo_b" || compareMode === "comparativo_b_supervisor") ? "pb-3" : "pb-4")}>
               <div className="flex items-center gap-2 text-slate-900 font-bold text-lg">
                 <ArrowLeftRight className="w-5 h-5 text-[#00D492]" />
                 <span>Comparativo de Planos de Amortização</span>
@@ -4027,9 +4096,9 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                   </span>
                 </div>
 
-                <div className="flex flex-wrap gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   {planosAmortizacao.map((p) => {
-                    const isSelected = selectedCompareTerms.includes(p.term)
+                    const isSelected = compareMode === "planos" && selectedCompareTerms.includes(p.term)
                     return (
                       <button
                         key={p.term}
@@ -4047,16 +4116,343 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                       </button>
                     )
                   })}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompareWarning(null)
+                      setCompareMode(prev => prev === "comparativo_b" ? "planos" : "comparativo_b")
+                    }}
+                    className={cn(
+                      "px-3.5 py-2 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
+                      compareMode === "comparativo_b"
+                        ? "bg-slate-900 text-[#00D492] border-slate-900 shadow-sm ring-1 ring-[#00D492]"
+                        : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-100"
+                    )}
+                  >
+                    {compareMode === "comparativo_b" && <CheckCircle2 className="w-3.5 h-3.5 text-[#00D492]" />}
+                    <span>Comparativo B</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompareWarning(null)
+                      setCompareMode(prev => prev === "comparativo_b_supervisor" ? "planos" : "comparativo_b_supervisor")
+                    }}
+                    className={cn(
+                      "px-3.5 py-2 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
+                      compareMode === "comparativo_b_supervisor"
+                        ? "bg-slate-900 text-[#00D492] border-slate-900 shadow-sm ring-1 ring-[#00D492]"
+                        : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-100"
+                    )}
+                  >
+                    {compareMode === "comparativo_b_supervisor" && <CheckCircle2 className="w-3.5 h-3.5 text-[#00D492]" />}
+                    <span>Comparativo B - Supervisor</span>
+                  </button>
                 </div>
 
-                {compareWarning && (
+                {compareWarning && compareMode === "planos" && (
                   <p className="text-xs font-bold text-amber-600 pt-1">
                     ⚠️ {compareWarning}
                   </p>
                 )}
               </div>
 
-              {/* Cards Comparison Grid */}
+              {(compareMode === "comparativo_b" || compareMode === "comparativo_b_supervisor") ? (
+                (() => {
+                  const situacaoAtualValorAprovado = valorLiberado * (1 - 0.2187)
+                  const situacaoAtualTotalPagar = parcela * 96
+                  const situacaoAtualJurosTotais = Math.max(0, situacaoAtualTotalPagar - situacaoAtualValorAprovado)
+
+                  const roundCoefVerPlano = Math.round(coeficiente * 100000) / 100000
+                  const isSpecialCoefVerPlano = roundCoefVerPlano >= 0.039 && roundCoefVerPlano <= 0.0455
+                  const isSpecialTermVerPlano = isSpecialCoefVerPlano && (activeResult.prazo === 12 || activeResult.prazo === 24)
+                  const rateForAmortVerPlano = isSpecialTermVerPlano ? 0.05 : taxaImplicita
+                  const graceMonthsVerPlano = isSpecialTermVerPlano ? 3 : 0
+                  const termForPlan = activeResult.prazo
+                  const totalMesVerPlano = termForPlan < prazo
+                    ? calculateDynamicAmortizationPlan(prazo, termForPlan, parcela, rateForAmortVerPlano, graceMonthsVerPlano)
+                        .reduce((acc, row) => acc + Math.round(row.totalMes * 100) / 100, 0)
+                    : (Math.round(parcela * 100) / 100) * termForPlan
+
+                  const propostaAceitaTotalPagar = compareMode === "comparativo_b_supervisor"
+                    ? totalMesVerPlano
+                    : activeResult.totalAPagar
+
+                  const rawCpfDigits = String(passedClient?.cpf || "").replace(/\D/g, "")
+                  const titularCpf = rawCpfDigits.length === 11
+                    ? `${rawCpfDigits.substring(0, 3)}.${rawCpfDigits.substring(3, 6)}.${rawCpfDigits.substring(6, 9)}-${rawCpfDigits.substring(9, 11)}`
+                    : (passedClient?.cpf ? String(passedClient.cpf) : "---")
+                  const titularNome = (clienteNome.trim() || passedClient?.nome || "Não informado").trim()
+                  const titularMatricula = (passedMatricula && passedMatricula !== "---"
+                    ? passedMatricula
+                    : ((passedClient as any)?.matricula || "---")).trim()
+                  const titularOrgao = (passedOrgao && passedOrgao !== "NÃO INFORMADO"
+                    ? passedOrgao
+                    : (passedClient?.orgao || passedOrgao || "---")).trim()
+
+                  return (
+                    <div className="overflow-x-auto flex justify-center py-1">
+                      <div
+                        className="mx-auto overflow-hidden shrink-0 rounded-[25px]"
+                        style={{
+                          width: "468px",
+                          height: comparativoBHeight > 0 ? `${Math.ceil(comparativoBHeight * 0.6)}px` : "auto"
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: "780px",
+                            transform: "scale(0.6)",
+                            transformOrigin: "top left"
+                          }}
+                        >
+                          <div
+                            ref={comparativoBRef}
+                            className="w-[780px] shrink-0 px-5 py-[26px] rounded-[42px] overflow-hidden select-none"
+                            style={{
+                              background: "linear-gradient(180deg, #4D0303 0%, #8C0A0A 38%, #1C2E09 50%, #095C09 64%, #034505 100%)",
+                              fontFamily: "Arial, Helvetica, sans-serif"
+                            }}
+                          >
+                        {Boolean(isEmbedded) && (
+                          <div
+                            className="mb-4 rounded-full px-5 py-2.5 flex items-center justify-between gap-2 text-[13px] whitespace-nowrap"
+                            style={{
+                              backgroundColor: "#061932",
+                              border: "1.5px solid #D4A94E",
+                              color: "#FFFFFF"
+                            }}
+                          >
+                            <span>
+                              <span style={{ color: "#CBD5E1", fontWeight: 500 }}>Titular: </span>
+                              <strong style={{ color: "#FFFFFF", fontWeight: 800 }}>{titularNome}</strong>
+                            </span>
+                            <span style={{ color: "#D4A94E" }}>|</span>
+                            <span>
+                              <span style={{ color: "#CBD5E1", fontWeight: 500 }}>CPF: </span>
+                              <strong style={{ color: "#FFFFFF", fontWeight: 800 }}>{titularCpf}</strong>
+                            </span>
+                            <span style={{ color: "#D4A94E" }}>|</span>
+                            <span>
+                              <span style={{ color: "#CBD5E1", fontWeight: 500 }}>Matrícula: </span>
+                              <strong style={{ color: "#FFFFFF", fontWeight: 800 }}>{titularMatricula}</strong>
+                            </span>
+                            <span style={{ color: "#D4A94E" }}>|</span>
+                            <span>
+                              <span style={{ color: "#CBD5E1", fontWeight: 500 }}>Órgão: </span>
+                              <strong style={{ color: "#FFFFFF", fontWeight: 800 }}>{titularOrgao}</strong>
+                            </span>
+                          </div>
+                        )}
+
+                        {/* BLOCO VERMELHO: SITUAÇÃO ATUAL */}
+                        <div
+                          className="rounded-[22px] overflow-hidden"
+                          style={{
+                            border: "1.5px solid rgba(255,255,255,0.45)",
+                            boxShadow: "0 16px 32px rgba(0,0,0,0.35)"
+                          }}
+                        >
+                          <div
+                            className="relative overflow-hidden px-6 pt-4 pb-8 flex items-center gap-3.5"
+                            style={{
+                              background: "linear-gradient(100deg, #8B0000 0%, #B80000 58%, #E60000 100%)"
+                            }}
+                          >
+                            <div
+                              className="pointer-events-none absolute -right-10 -top-10 w-64 h-40 rounded-full"
+                              style={{ backgroundColor: "rgba(255, 25, 25, 0.55)" }}
+                            />
+                            <div
+                              className="relative z-10 w-[5px] h-11 rounded-full shrink-0"
+                              style={{ backgroundColor: "#FF3B1D" }}
+                            />
+                            <div className="relative z-10">
+                              <div className="text-[25px] font-black leading-tight tracking-tight" style={{ color: "#FFFFFF" }}>
+                                Situação Atual
+                              </div>
+                              <div className="text-[18px] font-medium leading-snug" style={{ color: "rgba(255,255,255,0.94)" }}>
+                                Condição do contrato hoje
+                              </div>
+                            </div>
+                          </div>
+
+                          <div
+                            className="relative z-10 rounded-t-[20px] -mt-4 px-6 py-1.5"
+                            style={{ backgroundColor: "#FBF9F9" }}
+                          >
+                            <div
+                              className="py-3 flex items-center justify-between gap-4"
+                              style={{ borderBottom: "1px solid #CBD5E1" }}
+                            >
+                              <div>
+                                <div className="text-[23px] font-extrabold leading-tight" style={{ color: "#0F172A" }}>
+                                  Valor pré-aprovado
+                                </div>
+                                <div className="text-[19px] font-semibold mt-0.5" style={{ color: "#1E293B" }}>
+                                  Valor médio em 16 instituições
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-4 shrink-0">
+                                <div className="w-[2px] h-9" style={{ backgroundColor: "#EF4444" }} />
+                                <div
+                                  className="w-[285px] rounded-[12px] py-2 px-4 text-center text-[27px] font-black tracking-tight"
+                                  style={{ backgroundColor: "#FADADD", color: "#7F0909" }}
+                                >
+                                  {formatBRL(situacaoAtualValorAprovado)}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div
+                              className="py-2.5 flex items-center justify-between gap-4"
+                              style={{ borderBottom: "1px solid #CBD5E1" }}
+                            >
+                              <div className="text-[24px] font-extrabold" style={{ color: "#0F172A" }}>
+                                Total a pagar
+                              </div>
+                              <div
+                                className="w-[285px] shrink-0 rounded-[12px] py-2 px-4 text-center text-[27px] font-black tracking-tight"
+                                style={{ backgroundColor: "#FADADD", color: "#7F0909" }}
+                              >
+                                {formatBRL(situacaoAtualTotalPagar)}
+                              </div>
+                            </div>
+
+                            <div
+                              className="py-2.5 flex items-center justify-between gap-4"
+                              style={{ borderBottom: "1px solid #CBD5E1" }}
+                            >
+                              <div className="text-[24px] font-extrabold" style={{ color: "#0F172A" }}>
+                                Juros total
+                              </div>
+                              <div
+                                className="w-[285px] shrink-0 rounded-[12px] py-2 px-4 text-center text-[27px] font-black tracking-tight"
+                                style={{ backgroundColor: "#FADADD", color: "#4C0505" }}
+                              >
+                                {formatBRL(situacaoAtualJurosTotais)}
+                              </div>
+                            </div>
+
+                            <div className="py-2.5 flex items-center justify-between gap-4">
+                              <div className="text-[24px] font-extrabold" style={{ color: "#0F172A" }}>
+                                Prazo do contrato
+                              </div>
+                              <div
+                                className="w-[285px] shrink-0 rounded-[12px] py-1.5 px-4 text-center leading-tight"
+                                style={{ backgroundColor: "#FADADD", color: "#7F0909" }}
+                              >
+                                <div className="text-[27px] font-black">8 anos</div>
+                                <div className="text-[15px] font-semibold">(96 meses)</div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* BLOCO VERDE: PROPOSTA ACEITA */}
+                        <div
+                          className="mt-4 rounded-[22px] overflow-hidden"
+                          style={{
+                            border: "1.5px solid rgba(255,255,255,0.45)",
+                            boxShadow: "0 16px 32px rgba(0,0,0,0.35)"
+                          }}
+                        >
+                          <div
+                            className="relative overflow-hidden px-6 pt-4 pb-8 flex items-center gap-3.5"
+                            style={{
+                              background: "linear-gradient(100deg, #075E07 0%, #0E8F0E 58%, #37C80A 100%)"
+                            }}
+                          >
+                            <div
+                              className="pointer-events-none absolute -right-10 -top-10 w-64 h-40 rounded-full"
+                              style={{ backgroundColor: "rgba(116, 230, 0, 0.55)" }}
+                            />
+                            <div
+                              className="relative z-10 w-[5px] h-11 rounded-full shrink-0"
+                              style={{ backgroundColor: "#7CFC00" }}
+                            />
+                            <div className="relative z-10">
+                              <div className="text-[25px] font-black leading-tight tracking-tight" style={{ color: "#FFFFFF" }}>
+                                Proposta Aceita
+                              </div>
+                              <div className="text-[18px] font-medium leading-snug" style={{ color: "rgba(255,255,255,0.94)" }}>
+                                Renegociação com condições especiais
+                              </div>
+                            </div>
+                          </div>
+
+                          <div
+                            className="relative z-10 rounded-t-[20px] -mt-4 px-6 py-1.5"
+                            style={{ backgroundColor: "#FBF9F9" }}
+                          >
+                            <div
+                              className="py-2.5 flex items-center justify-between gap-4"
+                              style={{ borderBottom: "1px solid #CBD5E1" }}
+                            >
+                              <div className="text-[24px] font-extrabold" style={{ color: "#0F172A" }}>
+                                Valor total aprovado
+                              </div>
+                              <div
+                                className="w-[285px] shrink-0 rounded-[12px] py-2 px-4 text-center text-[27px] font-black tracking-tight"
+                                style={{ backgroundColor: "#CCF2AF", color: "#0F172A" }}
+                              >
+                                {formatBRL(valorLiberado)}
+                              </div>
+                            </div>
+
+                            <div
+                              className="py-2.5 flex items-center justify-between gap-4"
+                              style={{ borderBottom: "1px solid #CBD5E1" }}
+                            >
+                              <div className="text-[24px] font-medium" style={{ color: "#0F172A" }}>
+                                Total a pagar
+                              </div>
+                              <div
+                                className="w-[285px] shrink-0 rounded-[12px] py-2 px-4 text-center text-[27px] font-bold tracking-tight"
+                                style={{ backgroundColor: "#CCF2AF", color: "#0F172A" }}
+                              >
+                                {formatBRL(propostaAceitaTotalPagar)}
+                              </div>
+                            </div>
+
+                            <div
+                              className="py-2.5 flex items-center justify-between gap-4"
+                              style={{ borderBottom: "1px solid #CBD5E1" }}
+                            >
+                              <div className="text-[24px] font-extrabold" style={{ color: "#0F172A" }}>
+                                Taxa real que você vai pagar
+                              </div>
+                              <div
+                                className="w-[285px] shrink-0 rounded-[12px] py-2 px-4 text-center text-[27px] font-black tracking-tight"
+                                style={{ backgroundColor: "#CCF2AF", color: "#0F172A" }}
+                              >
+                                {formatPercent(activeResult.taxa, 2)} a.m.
+                              </div>
+                            </div>
+
+                            <div className="py-2.5 flex items-center justify-between gap-4">
+                              <div className="text-[24px] font-extrabold" style={{ color: "#0F172A" }}>
+                                Duração
+                              </div>
+                              <div
+                                className="w-[285px] shrink-0 rounded-[12px] py-2 px-4 text-center text-[27px] font-black tracking-tight"
+                                style={{ backgroundColor: "#CCF2AF", color: "#0F172A" }}
+                              >
+                                {activeResult.prazo} meses
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                  )
+                })()
+              ) : (
+              /* Cards Comparison Grid */
               <div
                 className={cn(
                   "grid gap-4",
@@ -4127,6 +4523,7 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                     )
                   })}
               </div>
+              )}
             </div>
 
             {/* Modal Footer Actions */}
@@ -4139,15 +4536,33 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                 Fechar
               </button>
 
-              <button
-                type="button"
-                onClick={handleGerarPDFComparativo}
-                disabled={selectedCompareTerms.length < 2}
-                className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs px-6 py-3 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 border border-slate-800 cursor-pointer disabled:opacity-50"
-              >
-                <Printer className="w-4 h-4 text-[#00D492]" />
-                <span>Gerar PDF Comparativo (Paisagem)</span>
-              </button>
+              {(compareMode === "comparativo_b" || compareMode === "comparativo_b_supervisor") ? (
+                <button
+                  type="button"
+                  onClick={handleGerarComparativoB}
+                  disabled={isGeneratingComparativoB}
+                  className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs px-6 py-3 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 border border-slate-800 cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-4 h-4 text-[#00D492]" />
+                  <span>
+                    {isGeneratingComparativoB
+                      ? "Gerando imagem..."
+                      : compareMode === "comparativo_b_supervisor"
+                        ? "Gerar Comparativo B - Supervisor"
+                        : "Gerar Comparativo B"}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleGerarPDFComparativo}
+                  disabled={selectedCompareTerms.length < 2}
+                  className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs px-6 py-3 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 border border-slate-800 cursor-pointer disabled:opacity-50"
+                >
+                  <Printer className="w-4 h-4 text-[#00D492]" />
+                  <span>Gerar PDF Comparativo (Paisagem)</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

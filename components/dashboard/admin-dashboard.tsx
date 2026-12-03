@@ -151,6 +151,7 @@ interface RankingItem {
   countInProcess: number
   countToday: number
   funcao?: string
+  approvedTicketsCount?: number
   colaboracoes?: {
     propria: {
       totalPaid: number
@@ -163,6 +164,23 @@ interface RankingItem {
     estagiarios: InternCollaboration[]
   }
 }
+
+const hasRankingActivity = (item: {
+  approvedTicketsCount?: number
+  totalPaid?: number
+  countPaid?: number
+  totalInProcess?: number
+  countInProcess?: number
+  totalToday?: number
+  countToday?: number
+}) =>
+  (item.approvedTicketsCount || 0) > 0 ||
+  (item.totalPaid || 0) > 0 ||
+  (item.countPaid || 0) > 0 ||
+  (item.totalInProcess || 0) > 0 ||
+  (item.countInProcess || 0) > 0 ||
+  (item.totalToday || 0) > 0 ||
+  (item.countToday || 0) > 0
 
 interface TicketStats {
   total: number
@@ -471,6 +489,11 @@ export function AdminDashboard({
       })
     }
   }, [brokerRankings])
+
+  const visibleBrokerRankings = React.useMemo(
+    () => (brokerRankings || []).filter(hasRankingActivity),
+    [brokerRankings]
+  )
 
   // Load localstorage values on mount
   React.useEffect(() => {
@@ -3764,7 +3787,7 @@ export function AdminDashboard({
                     Atualizando Rankings...
                   </p>
                 </div>
-              ) : brokerRankings && brokerRankings.length > 0 ? (
+              ) : visibleBrokerRankings.length > 0 ? (
                 <table className="w-full text-left border-collapse min-w-[800px]">
                   <thead>
                     <tr className="bg-slate-50/50 border-b border-slate-200">
@@ -3776,7 +3799,7 @@ export function AdminDashboard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {brokerRankings.map((rank, idx) => {
+                    {visibleBrokerRankings.map((rank, idx) => {
                       const isUser = rank.corretor_id === perfil?.id
                       const position = idx + 1
                       const isSupervisorRow = (rank.funcao || "").toLowerCase().includes("supervisor")
@@ -3972,11 +3995,14 @@ export function AdminDashboard({
                                     </h4>
                                   </div>
 
-                                  {(!rank.colaboracoes?.estagiarios || rank.colaboracoes.estagiarios.length === 0) ? (
-                                    <p className="text-[10px] font-bold text-slate-400 italic">Nenhum colaborador estágio ou PJ ativo neste período.</p>
-                                  ) : (
-                                    <div className="space-y-2">
-                                      {rank.colaboracoes.estagiarios.map((est, idx) => (
+                                  {(() => {
+                                    const activeGroupMembers = (rank.colaboracoes?.estagiarios || []).filter(hasRankingActivity)
+                                    if (activeGroupMembers.length === 0) {
+                                      return <p className="text-[10px] font-bold text-slate-400 italic">Nenhum colaborador estágio ou PJ ativo neste período.</p>
+                                    }
+                                    return (
+                                      <div className="space-y-2">
+                                        {activeGroupMembers.map((est, idx) => (
                                         <div key={est.estagiario_id} className="grid grid-cols-5 gap-4 text-slate-600 bg-emerald-50/20 p-3 border border-slate-50 shadow-sm rounded-2xl hover:bg-emerald-50/40 transition-colors">
                                           <div className="font-extrabold text-[10px] text-[#1C2643] truncate flex flex-col justify-center min-w-0">
                                             <div className="flex items-center gap-1.5">
@@ -4016,9 +4042,10 @@ export function AdminDashboard({
                                             <div className="text-[8.5px] text-slate-400 font-bold uppercase">{est.countToday} DIG</div>
                                           </div>
                                         </div>
-                                      ))}
-                                    </div>
-                                  )}
+                                        ))}
+                                      </div>
+                                    )
+                                  })()}
                                 </div>
                               </td>
                             </tr>
@@ -4041,18 +4068,16 @@ export function AdminDashboard({
         </motion.div>
 
         {estagioRankingGroup && estagioRankingGroup.colaboracoes?.estagiarios && estagioRankingGroup.colaboracoes.estagiarios.length > 0 && (() => {
-          const estagiariosList = estagioRankingGroup.colaboracoes.estagiarios.filter(e => !e.isPJ)
+          const estagiariosList = estagioRankingGroup.colaboracoes.estagiarios
+            .filter(e => !e.isPJ && hasRankingActivity(e))
           
           const colaboradoresPJList = estagioRankingGroup.colaboracoes.estagiarios
-            .filter(e => {
-              if (!e.isPJ) return false
-              const hasApproved = (e.approvedTicketsCount || 0) > 0
-              const hasPaid = (e.totalPaid || 0) > 0 || (e.countPaid || 0) > 0
-              const hasInProcess = (e.totalInProcess || 0) > 0 || (e.countInProcess || 0) > 0
-              const hasToday = (e.totalToday || 0) > 0 || (e.countToday || 0) > 0
-              return hasApproved || hasPaid || hasInProcess || hasToday
-            })
+            .filter(e => e.isPJ && hasRankingActivity(e))
             .sort((a, b) => (b.totalPaid || 0) - (a.totalPaid || 0))
+
+          if (estagiariosList.length === 0 && (!canViewPJRanking || colaboradoresPJList.length === 0)) {
+            return null
+          }
 
           return (
             <div className="lg:col-span-12 space-y-6 mt-6" id="estagio-pj-ranking-card-admin">
