@@ -4378,7 +4378,7 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                                 Proposta Aceita
                               </div>
                               <div className="text-[18px] font-medium leading-snug" style={{ color: "rgba(255,255,255,0.94)" }}>
-                                Renegociação com condições especiais
+                                Aprovação com condições especiais
                               </div>
                             </div>
                           </div>
