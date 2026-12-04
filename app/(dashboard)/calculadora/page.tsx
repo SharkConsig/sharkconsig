@@ -631,30 +631,29 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
     },
     3: {
       label: "Estilo 3",
-      swatch: "#059669",
-      cardBorder: "#6EE7B7",
-      cardTopAccent: "4px solid #10B981",
+      swatch: "#285575",
+      cardBorder: "#E4E8EC",
       cardBg: "#FFFFFF",
-      headerBg: "#059669",
+      headerBg: "#285575",
       headerBorderBottom: "none",
       headerTitleColor: "#FFFFFF",
-      headerSubColor: "#ECFDF5",
-      dividerColor: "#E2E8F0",
-      labelColor: "#334155",
-      releasedValueColor: "#059669",
-      valueColor: "#0F172A",
-      economyBg: "#ECFDF5",
-      economyBorder: "#A7F3D0",
-      economyLabelColor: "#047857",
-      economyValueColor: "#059669",
-      footerBg: "#047854",
+      headerSubColor: "#D6E2EC",
+      dividerColor: "#E4E8EC",
+      labelColor: "#344152",
+      releasedValueColor: "#285575",
+      valueColor: "#182534",
+      economyBg: "#F4F7FA",
+      economyBorder: "#E4E8EC",
+      economyLabelColor: "#285575",
+      economyValueColor: "#285575",
+      footerBg: "#1C3D57",
       footerBorderTop: "none",
-      footerLabelColor: "#A7F3D0",
+      footerLabelColor: "#D6E2EC",
       footerValueColor: "#FFFFFF",
-      pdfAccentColor: "#059669",
-      pdfAvatarBg: "#1D4ED8",
+      pdfAccentColor: "#285575",
+      pdfAvatarBg: "#285575",
       pdfAvatarColor: "#FFFFFF",
-      pdfAvatarBorder: "2px solid #059669"
+      pdfAvatarBorder: "2px solid #1C3D57"
     }
   }
 
@@ -722,52 +721,50 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
       }
     }
 
-    // Estilo 3: 1º Azul Royal Vivo, 2º Verde Esmeralda Vivo, 3º Azul Marinho Profundo (sobretons)
+    // Estilo 3: 1º Azul institucional (#285575 / #1C3D57), 2º Verde-petróleo (#226B60 / #184D45), 3º Azul-acinzentado (#45566B / #303E50)
     if (index === 0) {
+      return COMPARE_CARD_STYLES[3]
+    }
+    if (index === 1) {
       return {
-        cardBorder: "#93C5FD",
-        cardTopAccent: "4px solid #2563EB",
+        cardBorder: "#E4E8EC",
         cardBg: "#FFFFFF",
-        headerBg: "#1D4ED8",
+        headerBg: "#226B60",
         headerBorderBottom: "none",
         headerTitleColor: "#FFFFFF",
-        headerSubColor: "#DBEAFE",
-        dividerColor: "#E2E8F0",
-        labelColor: "#334155",
-        releasedValueColor: "#1D4ED8",
-        valueColor: "#0F172A",
-        economyBg: "#EFF6FF",
-        economyBorder: "#BFDBFE",
-        economyLabelColor: "#1E40AF",
-        economyValueColor: "#1D4ED8",
-        footerBg: "#173EAD",
+        headerSubColor: "#D4EAE5",
+        dividerColor: "#E4E8EC",
+        labelColor: "#344152",
+        releasedValueColor: "#226B60",
+        valueColor: "#182534",
+        economyBg: "#F3F8F7",
+        economyBorder: "#E4E8EC",
+        economyLabelColor: "#226B60",
+        economyValueColor: "#226B60",
+        footerBg: "#184D45",
         footerBorderTop: "none",
-        footerLabelColor: "#BFDBFE",
+        footerLabelColor: "#D4EAE5",
         footerValueColor: "#FFFFFF"
       }
     }
-    if (index === 1) {
-      return COMPARE_CARD_STYLES[3]
-    }
     return {
-      cardBorder: "#94A3B8",
-      cardTopAccent: "4px solid #1E40AF",
+      cardBorder: "#E4E8EC",
       cardBg: "#FFFFFF",
-      headerBg: "#0F295C",
+      headerBg: "#45566B",
       headerBorderBottom: "none",
       headerTitleColor: "#FFFFFF",
-      headerSubColor: "#BFDBFE",
-      dividerColor: "#E2E8F0",
-      labelColor: "#334155",
-      releasedValueColor: "#0F295C",
-      valueColor: "#0F172A",
-      economyBg: "#EFF6FF",
-      economyBorder: "#BFDBFE",
-      economyLabelColor: "#1E3A8A",
-      economyValueColor: "#1D4ED8",
-      footerBg: "#0C214A",
+      headerSubColor: "#DCE2EA",
+      dividerColor: "#E4E8EC",
+      labelColor: "#344152",
+      releasedValueColor: "#45566B",
+      valueColor: "#182534",
+      economyBg: "#F4F6F8",
+      economyBorder: "#E4E8EC",
+      economyLabelColor: "#45566B",
+      economyValueColor: "#45566B",
+      footerBg: "#303E50",
       footerBorderTop: "none",
-      footerLabelColor: "#93C5FD",
+      footerLabelColor: "#DCE2EA",
       footerValueColor: "#FFFFFF"
     }
   }
@@ -1394,32 +1391,32 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
 
       cardsHtml += compareStyle === 3
         ? `
-        <div style="border: 1.5px solid ${cardStyle.cardBorder}; ${cardStyle.cardTopAccent ? `border-top: ${cardStyle.cardTopAccent};` : ""} border-radius: 16px; overflow: hidden; background: ${cardStyle.cardBg}; display: flex; flex-direction: column; justify-content: space-between; min-height: 275px; font-family: 'Outfit', sans-serif;">
+        <div style="border: 1.5px solid ${cardStyle.cardBorder}; border-radius: 16px; overflow: hidden; background: ${cardStyle.cardBg}; display: flex; flex-direction: column; justify-content: space-between; min-height: 275px; font-family: 'Inter', sans-serif;">
           <div style="display: flex; flex-direction: row; flex: 1;">
             <div style="width: 90px; flex-shrink: 0; background: ${cardStyle.headerBg}; padding: 40px 10px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;">
-              <div style="font-family: Arial, Helvetica, sans-serif; font-variant-numeric: tabular-nums; font-size: 30px; font-weight: 900; color: ${cardStyle.headerTitleColor}; line-height: 1; letter-spacing: -0.5px;">${plan.term}</div>
-              <div style="font-size: 12px; font-weight: 800; color: ${cardStyle.headerTitleColor}; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 5px;">Meses</div>
-              ${Number(plan.term) !== Number(prazo) ? `<div style="font-size: 9.5px; font-weight: 600; color: ${cardStyle.headerSubColor}; line-height: 1.25; margin-top: 8px;">Plano de Amortização</div>` : ""}
+              <div style="font-family: 'Inter', sans-serif; font-variant-numeric: tabular-nums; font-size: 30px; font-weight: 700; color: ${cardStyle.headerTitleColor}; line-height: 1; letter-spacing: -0.5px;">${plan.term}</div>
+              <div style="font-size: 12px; font-weight: 700; color: ${cardStyle.headerTitleColor}; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 5px;">Meses</div>
+              ${Number(plan.term) !== Number(prazo) ? `<div style="font-size: 9.5px; font-weight: 500; color: ${cardStyle.headerSubColor}; line-height: 1.25; margin-top: 8px;">Plano de Amortização</div>` : ""}
             </div>
             <div style="flex: 1; padding: 38px 16px; font-size: 13px; display: flex; flex-direction: column; justify-content: center;">
               <div style="display: flex; justify-content: space-between; align-items: center; padding: 11px 0; border-bottom: 1px solid ${cardStyle.dividerColor};">
-                <span style="color: ${cardStyle.labelColor}; font-weight: 700;">Desconto Médio</span>
-                <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.valueColor}; font-weight: 800;">${formatBRL(plan.parcelaMedia)}</span>
+                <span style="color: ${cardStyle.labelColor}; font-weight: 500;">Desconto Médio</span>
+                <span style="font-family: 'Inter', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.valueColor}; font-weight: 600;">${formatBRL(plan.parcelaMedia)}</span>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; padding: 11px 0; border-bottom: 1px solid ${cardStyle.dividerColor};">
-                <span style="color: ${cardStyle.labelColor}; font-weight: 700;">Taxa Real</span>
-                <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.valueColor}; font-weight: 800;">${formatPercent(plan.taxa, 2)}</span>
+                <span style="color: ${cardStyle.labelColor}; font-weight: 500;">Taxa Real</span>
+                <span style="font-family: 'Inter', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.valueColor}; font-weight: 600;">${formatPercent(plan.taxa, 2)}</span>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; padding: 11px 0; ${economiaTotal > 0 ? `border-bottom: 1px solid ${cardStyle.dividerColor};` : ""}">
-                <span style="color: ${cardStyle.labelColor}; font-weight: 700;">Total Previsto</span>
-                <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.valueColor}; font-weight: 800;">${formatBRL(plan.totalPagar)}</span>
+                <span style="color: ${cardStyle.labelColor}; font-weight: 500;">Total Previsto</span>
+                <span style="font-family: 'Inter', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.valueColor}; font-weight: 600;">${formatBRL(plan.totalPagar)}</span>
               </div>
               ${
                 economiaTotal > 0
                   ? `
                 <div style="display: flex; justify-content: space-between; align-items: center; padding: 11px 0 2px 0;">
-                  <span style="color: ${cardStyle.economyLabelColor}; font-weight: 800;">Economia Total</span>
-                  <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.economyValueColor}; font-weight: 900;">${formatBRL(economiaTotal)}</span>
+                  <span style="color: ${cardStyle.economyLabelColor}; font-weight: 500;">Economia Total</span>
+                  <span style="font-family: 'Inter', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.economyValueColor}; font-weight: 600;">${formatBRL(economiaTotal)}</span>
                 </div>
               `
                   : ""
@@ -1427,8 +1424,8 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
             </div>
           </div>
           <div style="background-color: ${cardStyle.footerBg || cardStyle.economyBg}; border-top: ${cardStyle.footerBorderTop || "none"}; margin-top: -1px; padding: 21px 16px 20px 16px; display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-size: 12px; font-weight: 800; color: ${cardStyle.footerLabelColor || cardStyle.economyLabelColor}; text-transform: uppercase; letter-spacing: 0.7px;">Valor Aprovado</span>
-            <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 900; color: ${cardStyle.footerValueColor || cardStyle.releasedValueColor};">${formatBRL(valorLiberado)}</span>
+            <span style="font-size: 12px; font-weight: 700; color: ${cardStyle.footerLabelColor || cardStyle.economyLabelColor}; text-transform: uppercase; letter-spacing: 0.7px;">Valor Aprovado</span>
+            <span style="font-family: 'Inter', sans-serif; font-variant-numeric: tabular-nums; font-size: 19px; font-weight: 800; color: ${cardStyle.footerValueColor || cardStyle.releasedValueColor};">${formatBRL(valorLiberado)}</span>
           </div>
         </div>
       `
@@ -1522,12 +1519,12 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
       <html>
         <head>
           <title>Comparativo de Planos de Amortização - ${client}</title>
-          ${compareStyle === 3 || compareStyle === 2 ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Montserrat:wght@600;700;800;900&family=Outfit:wght@500;600;700;800;900&display=swap" />` : ""}
+          ${compareStyle === 3 || compareStyle === 2 ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Montserrat:wght@600;700;800;900&family=Inter:wght@500;600;700;800&display=swap" />` : ""}
           <style>
             @page { size: A4 landscape; margin: 0mm; }
             * { ${compareStyle === 3 || compareStyle === 2 ? "" : "font-family: Arial, Helvetica, sans-serif !important; "}box-sizing: border-box; }
             body { 
-              font-family: ${compareStyle === 3 ? "'Outfit', Arial, Helvetica, sans-serif" : compareStyle === 2 ? "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" : "Arial, Helvetica, sans-serif"}; 
+              font-family: ${compareStyle === 3 ? "'Inter', Arial, Helvetica, sans-serif" : compareStyle === 2 ? "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" : "Arial, Helvetica, sans-serif"}; 
               margin: 0; 
               padding: 10mm 12mm; 
               color: #1E293B; 
@@ -4883,18 +4880,18 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                     const economiaTotal = totalAPagar > plan.totalPagar ? totalAPagar - plan.totalPagar : 0
 
                     if (compareStyle === 3) {
-                      const outfitFont = "var(--font-outfit), 'Outfit', sans-serif"
+                      const interFont = "var(--font-inter), 'Inter', sans-serif"
                       return (
                         <div
                           key={`${compareStyle}-${plan.term}`}
                           className="rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between min-h-[275px]"
                           style={{
                             backgroundColor: s.cardBg,
-                            borderTop: s.cardTopAccent || `1.5px solid ${s.cardBorder}`,
+                            borderTop: `1.5px solid ${s.cardBorder}`,
                             borderRight: `1.5px solid ${s.cardBorder}`,
                             borderBottom: `1.5px solid ${s.cardBorder}`,
                             borderLeft: `1.5px solid ${s.cardBorder}`,
-                            fontFamily: outfitFont
+                            fontFamily: interFont
                           }}
                         >
                           <div className="flex flex-row flex-1">
@@ -4904,21 +4901,21 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                               style={{ background: s.headerBg }}
                             >
                               <span
-                                className="text-[30px] font-black tracking-tight leading-none block tabular-nums"
-                                style={{ color: s.headerTitleColor, fontFamily: "Arial, Helvetica, sans-serif" }}
+                                className="text-[30px] font-bold tracking-tight leading-none block tabular-nums"
+                                style={{ color: s.headerTitleColor, fontFamily: interFont }}
                               >
                                 {plan.term}
                               </span>
                               <span
-                                className="text-xs font-extrabold uppercase tracking-widest mt-1.5 block"
-                                style={{ color: s.headerTitleColor }}
+                                className="text-xs font-bold uppercase tracking-widest mt-1.5 block"
+                                style={{ color: s.headerTitleColor, fontFamily: interFont }}
                               >
                                 Meses
                               </span>
                               {Number(plan.term) !== Number(prazo) && (
                                 <span
-                                  className="text-[9.5px] font-semibold leading-tight mt-2.5 block"
-                                  style={{ color: s.headerSubColor }}
+                                  className="text-[9.5px] font-medium leading-tight mt-2.5 block"
+                                  style={{ color: s.headerSubColor, fontFamily: interFont }}
                                 >
                                   Plano de Amortização
                                 </span>
@@ -4931,12 +4928,12 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                                 className="flex justify-between items-center gap-2 pb-3"
                                 style={{ borderBottom: `1px solid ${s.dividerColor}` }}
                               >
-                                <span className="font-bold" style={{ color: s.labelColor }}>
+                                <span className="font-medium" style={{ color: s.labelColor, fontFamily: interFont }}>
                                   Desconto Médio
                                 </span>
                                 <span
-                                  className="text-[14px] font-extrabold shrink-0 tabular-nums"
-                                  style={{ color: s.valueColor, fontFamily: outfitFont }}
+                                  className="text-[14px] font-semibold shrink-0 tabular-nums"
+                                  style={{ color: s.valueColor, fontFamily: interFont }}
                                 >
                                   {formatBRL(plan.parcelaMedia)}
                                 </span>
@@ -4945,12 +4942,12 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                                 className="flex justify-between items-center gap-2 pb-3"
                                 style={{ borderBottom: `1px solid ${s.dividerColor}` }}
                               >
-                                <span className="font-bold" style={{ color: s.labelColor }}>
+                                <span className="font-medium" style={{ color: s.labelColor, fontFamily: interFont }}>
                                   Taxa Real
                                 </span>
                                 <span
-                                  className="text-[14px] font-extrabold shrink-0 tabular-nums"
-                                  style={{ color: s.valueColor, fontFamily: outfitFont }}
+                                  className="text-[14px] font-semibold shrink-0 tabular-nums"
+                                  style={{ color: s.valueColor, fontFamily: interFont }}
                                 >
                                   {formatPercent(plan.taxa, 2)}
                                 </span>
@@ -4959,24 +4956,24 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                                 className={cn("flex justify-between items-center gap-2", economiaTotal > 0 ? "pb-3" : "")}
                                 style={economiaTotal > 0 ? { borderBottom: `1px solid ${s.dividerColor}` } : undefined}
                               >
-                                <span className="font-bold" style={{ color: s.labelColor }}>
+                                <span className="font-medium" style={{ color: s.labelColor, fontFamily: interFont }}>
                                   Total Previsto
                                 </span>
                                 <span
-                                  className="text-[14px] font-extrabold shrink-0 tabular-nums"
-                                  style={{ color: s.valueColor, fontFamily: outfitFont }}
+                                  className="text-[14px] font-semibold shrink-0 tabular-nums"
+                                  style={{ color: s.valueColor, fontFamily: interFont }}
                                 >
                                   {formatBRL(plan.totalPagar)}
                                 </span>
                               </div>
                               {economiaTotal > 0 && (
                                 <div className="flex justify-between items-center gap-2 pt-0.5">
-                                  <span className="font-extrabold" style={{ color: s.economyLabelColor }}>
+                                  <span className="font-medium" style={{ color: s.economyLabelColor, fontFamily: interFont }}>
                                     Economia Total
                                   </span>
                                   <span
-                                    className="text-[14px] font-black shrink-0 tabular-nums"
-                                    style={{ color: s.economyValueColor, fontFamily: outfitFont }}
+                                    className="text-[14px] font-semibold shrink-0 tabular-nums"
+                                    style={{ color: s.economyValueColor, fontFamily: interFont }}
                                   >
                                     {formatBRL(economiaTotal)}
                                   </span>
@@ -4994,14 +4991,14 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                             }}
                           >
                             <span
-                              className="text-xs font-extrabold uppercase tracking-wider"
-                              style={{ color: s.footerLabelColor || s.economyLabelColor }}
+                              className="text-xs font-bold uppercase tracking-wider"
+                              style={{ color: s.footerLabelColor || s.economyLabelColor, fontFamily: interFont }}
                             >
                               Valor Aprovado
                             </span>
                             <span
-                              className="text-[20px] font-black tabular-nums"
-                              style={{ color: s.footerValueColor || s.releasedValueColor, fontFamily: outfitFont }}
+                              className="text-[19px] font-extrabold tabular-nums"
+                              style={{ color: s.footerValueColor || s.releasedValueColor, fontFamily: interFont }}
                             >
                               {formatBRL(valorLiberado)}
                             </span>
