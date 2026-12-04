@@ -571,6 +571,10 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
     economyBorder: string
     economyLabelColor: string
     economyValueColor: string
+    footerBg?: string
+    footerBorderTop?: string
+    footerLabelColor?: string
+    footerValueColor?: string
   }
 
   const COMPARE_CARD_STYLES: Record<1 | 2 | 3, CompareCardTheme & {
@@ -605,48 +609,52 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
     },
     2: {
       label: "Estilo 2",
-      swatch: "#C9972C",
-      cardBorder: "#B8860B",
-      cardBg: "#FEF3C7",
-      headerBg: "linear-gradient(135deg, #784F0A 0%, #B47B14 55%, #D4A12A 100%)",
-      headerBorderBottom: "3px solid #FACC15",
+      swatch: "#EC7000",
+      cardBorder: "#EC7000",
+      cardBg: "#FFFFFF",
+      headerBg: "#EC7000",
+      headerBorderBottom: "3px solid #B85200",
       headerTitleColor: "#FFFFFF",
-      headerSubColor: "#FEF08A",
-      dividerColor: "#FDE68A",
-      labelColor: "#78350F",
-      releasedValueColor: "#B45309",
-      valueColor: "#0F172A",
-      economyBg: "#FDE68A",
-      economyBorder: "#F59E0B",
-      economyLabelColor: "#78350F",
-      economyValueColor: "#92400E",
-      pdfAccentColor: "#B47B14",
-      pdfAvatarBg: "#784F0A",
-      pdfAvatarColor: "#FEF08A",
-      pdfAvatarBorder: "1.5px solid #FACC15"
+      headerSubColor: "#FFF3E6",
+      dividerColor: "#F1F5F9",
+      labelColor: "#64748B",
+      releasedValueColor: "#D96200",
+      valueColor: "#111827",
+      economyBg: "#FFF7ED",
+      economyBorder: "#FED7AA",
+      economyLabelColor: "#9A3412",
+      economyValueColor: "#C2410C",
+      pdfAccentColor: "#EC7000",
+      pdfAvatarBg: "#003399",
+      pdfAvatarColor: "#FFFFFF",
+      pdfAvatarBorder: "2px solid #EC7000"
     },
     3: {
       label: "Estilo 3",
       swatch: "#059669",
-      cardBorder: "#059669",
+      cardBorder: "#6EE7B7",
       cardTopAccent: "4px solid #10B981",
       cardBg: "#FFFFFF",
-      headerBg: "linear-gradient(135deg, #065F46 0%, #059669 100%)",
+      headerBg: "#059669",
       headerBorderBottom: "none",
       headerTitleColor: "#FFFFFF",
-      headerSubColor: "#A7F3D0",
-      dividerColor: "#ECFDF5",
-      labelColor: "#475569",
+      headerSubColor: "#ECFDF5",
+      dividerColor: "#E2E8F0",
+      labelColor: "#334155",
       releasedValueColor: "#059669",
       valueColor: "#0F172A",
       economyBg: "#ECFDF5",
       economyBorder: "#A7F3D0",
-      economyLabelColor: "#065F46",
+      economyLabelColor: "#047857",
       economyValueColor: "#059669",
+      footerBg: "#047854",
+      footerBorderTop: "none",
+      footerLabelColor: "#A7F3D0",
+      footerValueColor: "#FFFFFF",
       pdfAccentColor: "#059669",
-      pdfAvatarBg: "#065F46",
-      pdfAvatarColor: "#A7F3D0",
-      pdfAvatarBorder: "1.5px solid #34D399"
+      pdfAvatarBg: "#1D4ED8",
+      pdfAvatarColor: "#FFFFFF",
+      pdfAvatarBorder: "2px solid #059669"
     }
   }
 
@@ -680,79 +688,87 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
       }
       if (slot === "mid") {
         return {
-          cardBorder: "#64748B",
-          cardBg: "#E2E8F0",
-          headerBg: "linear-gradient(135deg, #334155 0%, #64748B 55%, #94A3B8 100%)",
-          headerBorderBottom: "3px solid #CBD5E1",
+          cardBorder: "#BFDBFE",
+          cardBg: "#FFFFFF",
+          headerBg: "#003399",
+          headerBorderBottom: "3px solid #EC7000",
           headerTitleColor: "#FFFFFF",
-          headerSubColor: "#E2E8F0",
-          dividerColor: "#CBD5E1",
-          labelColor: "#334155",
-          releasedValueColor: "#334155",
-          valueColor: "#0F172A",
-          economyBg: "#F1F5F9",
-          economyBorder: "#94A3B8",
-          economyLabelColor: "#334155",
-          economyValueColor: "#475569"
+          headerSubColor: "#DBEAFE",
+          dividerColor: "#F1F5F9",
+          labelColor: "#64748B",
+          releasedValueColor: "#003399",
+          valueColor: "#111827",
+          economyBg: "#EFF6FF",
+          economyBorder: "#BFDBFE",
+          economyLabelColor: "#1E3A8A",
+          economyValueColor: "#003399"
         }
       }
       return {
-        cardBorder: "#27272A",
-        cardBg: "#D4D4D8",
-        headerBg: "linear-gradient(135deg, #18181B 0%, #27272A 55%, #3F3F46 100%)",
-        headerBorderBottom: "3px solid #71717A",
+        cardBorder: "#CBD5E1",
+        cardBg: "#FFFFFF",
+        headerBg: "#1E2430",
+        headerBorderBottom: "3px solid #C59B27",
         headerTitleColor: "#FFFFFF",
-        headerSubColor: "#D4D4D8",
-        dividerColor: "#A1A1AA",
-        labelColor: "#3F3F46",
-        releasedValueColor: "#18181B",
-        valueColor: "#09090B",
-        economyBg: "#E4E4E7",
-        economyBorder: "#71717A",
-        economyLabelColor: "#27272A",
-        economyValueColor: "#18181B"
+        headerSubColor: "#E2E8F0",
+        dividerColor: "#F1F5F9",
+        labelColor: "#64748B",
+        releasedValueColor: "#1E2430",
+        valueColor: "#111827",
+        economyBg: "#F8FAFC",
+        economyBorder: "#CBD5E1",
+        economyLabelColor: "#334155",
+        economyValueColor: "#1E2430"
       }
     }
 
-    // Estilo 3: Estratégias coloridas (Safira, Esmeralda, Violeta Índigo)
-    if (slot === "highlight") {
-      return COMPARE_CARD_STYLES[3]
-    }
-    if (slot === "mid") {
+    // Estilo 3: 1º Azul Royal Vivo, 2º Verde Esmeralda Vivo, 3º Azul Marinho Profundo (sobretons)
+    if (index === 0) {
       return {
-        cardBorder: "#2563EB",
-        cardTopAccent: "4px solid #3B82F6",
+        cardBorder: "#93C5FD",
+        cardTopAccent: "4px solid #2563EB",
         cardBg: "#FFFFFF",
-        headerBg: "linear-gradient(135deg, #1E3A8A 0%, #2563EB 100%)",
+        headerBg: "#1D4ED8",
         headerBorderBottom: "none",
         headerTitleColor: "#FFFFFF",
-        headerSubColor: "#BFDBFE",
-        dividerColor: "#EFF6FF",
-        labelColor: "#475569",
+        headerSubColor: "#DBEAFE",
+        dividerColor: "#E2E8F0",
+        labelColor: "#334155",
         releasedValueColor: "#1D4ED8",
         valueColor: "#0F172A",
         economyBg: "#EFF6FF",
         economyBorder: "#BFDBFE",
         economyLabelColor: "#1E40AF",
-        economyValueColor: "#1D4ED8"
+        economyValueColor: "#1D4ED8",
+        footerBg: "#173EAD",
+        footerBorderTop: "none",
+        footerLabelColor: "#BFDBFE",
+        footerValueColor: "#FFFFFF"
       }
     }
+    if (index === 1) {
+      return COMPARE_CARD_STYLES[3]
+    }
     return {
-      cardBorder: "#6D28D9",
-      cardTopAccent: "4px solid #8B5CF6",
+      cardBorder: "#94A3B8",
+      cardTopAccent: "4px solid #1E40AF",
       cardBg: "#FFFFFF",
-      headerBg: "linear-gradient(135deg, #4C1D95 0%, #6D28D9 100%)",
+      headerBg: "#0F295C",
       headerBorderBottom: "none",
       headerTitleColor: "#FFFFFF",
-      headerSubColor: "#DDD6FE",
-      dividerColor: "#F5F3FF",
-      labelColor: "#475569",
-      releasedValueColor: "#6D28D9",
+      headerSubColor: "#BFDBFE",
+      dividerColor: "#E2E8F0",
+      labelColor: "#334155",
+      releasedValueColor: "#0F295C",
       valueColor: "#0F172A",
-      economyBg: "#F5F3FF",
-      economyBorder: "#DDD6FE",
-      economyLabelColor: "#5B21B6",
-      economyValueColor: "#6D28D9"
+      economyBg: "#EFF6FF",
+      economyBorder: "#BFDBFE",
+      economyLabelColor: "#1E3A8A",
+      economyValueColor: "#1D4ED8",
+      footerBg: "#0C214A",
+      footerBorderTop: "none",
+      footerLabelColor: "#93C5FD",
+      footerValueColor: "#FFFFFF"
     }
   }
 
@@ -1378,42 +1394,84 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
 
       cardsHtml += compareStyle === 3
         ? `
-        <div style="border: 2px solid ${cardStyle.cardBorder}; ${cardStyle.cardTopAccent ? `border-top: ${cardStyle.cardTopAccent};` : ""} border-radius: 16px; overflow: hidden; background: ${cardStyle.cardBg}; display: flex; flex-direction: column; justify-content: space-between;">
+        <div style="border: 1.5px solid ${cardStyle.cardBorder}; ${cardStyle.cardTopAccent ? `border-top: ${cardStyle.cardTopAccent};` : ""} border-radius: 16px; overflow: hidden; background: ${cardStyle.cardBg}; display: flex; flex-direction: column; justify-content: space-between; min-height: 275px; font-family: 'Outfit', sans-serif;">
           <div style="display: flex; flex-direction: row; flex: 1;">
-            <div style="width: 88px; flex-shrink: 0; background: ${cardStyle.headerBg}; padding: 14px 8px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;">
-              <div style="font-size: 24px; font-weight: 900; color: ${cardStyle.headerTitleColor}; line-height: 1; letter-spacing: -0.5px;">${plan.term}</div>
-              <div style="font-size: 11px; font-weight: 800; color: ${cardStyle.headerTitleColor}; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 3px;">Meses</div>
-              ${Number(plan.term) !== Number(prazo) ? `<div style="font-size: 9px; font-weight: 600; color: ${cardStyle.headerSubColor}; line-height: 1.2; margin-top: 8px;">Plano de Amortização</div>` : ""}
+            <div style="width: 90px; flex-shrink: 0; background: ${cardStyle.headerBg}; padding: 40px 10px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;">
+              <div style="font-family: Arial, Helvetica, sans-serif; font-variant-numeric: tabular-nums; font-size: 30px; font-weight: 900; color: ${cardStyle.headerTitleColor}; line-height: 1; letter-spacing: -0.5px;">${plan.term}</div>
+              <div style="font-size: 12px; font-weight: 800; color: ${cardStyle.headerTitleColor}; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 5px;">Meses</div>
+              ${Number(plan.term) !== Number(prazo) ? `<div style="font-size: 9.5px; font-weight: 600; color: ${cardStyle.headerSubColor}; line-height: 1.25; margin-top: 8px;">Plano de Amortização</div>` : ""}
             </div>
-            <div style="flex: 1; padding: 14px; font-size: 12px; display: flex; flex-direction: column; justify-content: center;">
-              <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid ${cardStyle.dividerColor};">
-                <span style="color: ${cardStyle.labelColor}; font-weight: 600;">Desconto Médio</span>
-                <span style="color: ${cardStyle.valueColor}; font-weight: 800;">${formatBRL(plan.parcelaMedia)}</span>
+            <div style="flex: 1; padding: 38px 16px; font-size: 13px; display: flex; flex-direction: column; justify-content: center;">
+              <div style="display: flex; justify-content: space-between; align-items: center; padding: 11px 0; border-bottom: 1px solid ${cardStyle.dividerColor};">
+                <span style="color: ${cardStyle.labelColor}; font-weight: 700;">Desconto Médio</span>
+                <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.valueColor}; font-weight: 800;">${formatBRL(plan.parcelaMedia)}</span>
               </div>
-              <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid ${cardStyle.dividerColor};">
-                <span style="color: ${cardStyle.labelColor}; font-weight: 600;">Taxa Real</span>
-                <span style="color: ${cardStyle.valueColor}; font-weight: 800;">${formatPercent(plan.taxa, 2)}</span>
+              <div style="display: flex; justify-content: space-between; align-items: center; padding: 11px 0; border-bottom: 1px solid ${cardStyle.dividerColor};">
+                <span style="color: ${cardStyle.labelColor}; font-weight: 700;">Taxa Real</span>
+                <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.valueColor}; font-weight: 800;">${formatPercent(plan.taxa, 2)}</span>
               </div>
-              <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; ${economiaTotal > 0 ? `border-bottom: 1px solid ${cardStyle.dividerColor};` : ""}">
-                <span style="color: ${cardStyle.labelColor}; font-weight: 600;">Total Previsto</span>
-                <span style="color: ${cardStyle.valueColor}; font-weight: 800;">${formatBRL(plan.totalPagar)}</span>
+              <div style="display: flex; justify-content: space-between; align-items: center; padding: 11px 0; ${economiaTotal > 0 ? `border-bottom: 1px solid ${cardStyle.dividerColor};` : ""}">
+                <span style="color: ${cardStyle.labelColor}; font-weight: 700;">Total Previsto</span>
+                <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.valueColor}; font-weight: 800;">${formatBRL(plan.totalPagar)}</span>
               </div>
               ${
                 economiaTotal > 0
                   ? `
-                <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0 2px 0;">
-                  <span style="color: ${cardStyle.economyLabelColor}; font-weight: 700;">Economia Total</span>
-                  <span style="color: ${cardStyle.economyValueColor}; font-weight: 900;">${formatBRL(economiaTotal)}</span>
+                <div style="display: flex; justify-content: space-between; align-items: center; padding: 11px 0 2px 0;">
+                  <span style="color: ${cardStyle.economyLabelColor}; font-weight: 800;">Economia Total</span>
+                  <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; color: ${cardStyle.economyValueColor}; font-weight: 900;">${formatBRL(economiaTotal)}</span>
                 </div>
               `
                   : ""
               }
             </div>
           </div>
-          <div style="background-color: ${cardStyle.economyBg}; border-top: 1px solid ${cardStyle.economyBorder}; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-size: 11px; font-weight: 800; color: ${cardStyle.economyLabelColor}; text-transform: uppercase; letter-spacing: 0.5px;">Valor Aprovado</span>
-            <span style="font-size: 16px; font-weight: 900; color: ${cardStyle.releasedValueColor};">${formatBRL(valorLiberado)}</span>
+          <div style="background-color: ${cardStyle.footerBg || cardStyle.economyBg}; border-top: ${cardStyle.footerBorderTop || "none"}; margin-top: -1px; padding: 21px 16px 20px 16px; display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-size: 12px; font-weight: 800; color: ${cardStyle.footerLabelColor || cardStyle.economyLabelColor}; text-transform: uppercase; letter-spacing: 0.7px;">Valor Aprovado</span>
+            <span style="font-family: 'Outfit', sans-serif; font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 900; color: ${cardStyle.footerValueColor || cardStyle.releasedValueColor};">${formatBRL(valorLiberado)}</span>
           </div>
+        </div>
+      `
+        : compareStyle === 2
+        ? `
+        <div style="border: 1.5px solid ${cardStyle.cardBorder}; border-radius: 16px; overflow: hidden; background: ${cardStyle.cardBg}; display: flex; flex-direction: column; justify-content: space-between; font-family: 'Plus Jakarta Sans', sans-serif;">
+          <div>
+            <div style="background: ${cardStyle.headerBg}; border-bottom: ${cardStyle.headerBorderBottom}; padding: 16px 20px; text-align: left; min-height: 74px; display: flex; flex-direction: column; justify-content: center;">
+              <div style="font-size: 22px; font-weight: 800; color: ${cardStyle.headerTitleColor}; letter-spacing: -0.4px; line-height: 1.15; font-variant-numeric: tabular-nums;">${plan.term} Meses</div>
+              ${Number(plan.term) !== Number(prazo) ? `<div style="font-size: 11px; font-weight: 500; color: ${cardStyle.headerSubColor}; margin-top: 3px;">Plano de Amortização</div>` : ""}
+            </div>
+            <div style="padding: 18px 20px 14px 20px; border-bottom: 1px solid ${cardStyle.dividerColor};">
+              <div style="font-size: 11px; font-weight: 700; color: ${cardStyle.labelColor}; text-transform: uppercase; letter-spacing: 0.5px;">Valor Liberado</div>
+              <div style="font-family: 'Montserrat', sans-serif; font-size: 23px; font-weight: 900; color: ${cardStyle.releasedValueColor}; letter-spacing: -0.5px; margin-top: 4px; font-variant-numeric: tabular-nums;">${formatBRL(valorLiberado)}</div>
+            </div>
+            <div style="padding: 14px 20px; font-size: 12px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid ${cardStyle.dividerColor};">
+                <span style="color: ${cardStyle.labelColor}; font-weight: 600;">Parcela Média</span>
+                <span style="color: ${cardStyle.valueColor}; font-weight: 800; font-variant-numeric: tabular-nums;">${formatBRL(plan.parcelaMedia)}</span>
+              </div>
+              <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid ${cardStyle.dividerColor};">
+                <span style="color: ${cardStyle.labelColor}; font-weight: 600;">Taxa Mês</span>
+                <span style="color: ${cardStyle.valueColor}; font-weight: 800; font-variant-numeric: tabular-nums;">${formatPercent(plan.taxa, 2)}</span>
+              </div>
+              <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0;">
+                <span style="color: ${cardStyle.labelColor}; font-weight: 600;">Total Previsto</span>
+                <span style="color: ${cardStyle.valueColor}; font-weight: 800; font-variant-numeric: tabular-nums;">${formatBRL(plan.totalPagar)}</span>
+              </div>
+            </div>
+          </div>
+
+          ${
+            economiaTotal > 0
+              ? `
+            <div style="padding: 0 20px 18px 20px;">
+              <div style="background-color: ${cardStyle.economyBg}; border: 1px solid ${cardStyle.economyBorder}; border-radius: 12px; padding: 11px 14px; display: flex; justify-content: space-between; align-items: center;">
+                <span style="font-size: 11px; font-weight: 700; color: ${cardStyle.economyLabelColor}; text-transform: uppercase; letter-spacing: 0.4px;">Economia no Total</span>
+                <span style="font-size: 14px; font-weight: 900; color: ${cardStyle.economyValueColor}; font-variant-numeric: tabular-nums;">${formatBRL(economiaTotal)}</span>
+              </div>
+            </div>
+          `
+              : ""
+          }
         </div>
       `
         : `
@@ -1464,11 +1522,12 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
       <html>
         <head>
           <title>Comparativo de Planos de Amortização - ${client}</title>
+          ${compareStyle === 3 || compareStyle === 2 ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Montserrat:wght@600;700;800;900&family=Outfit:wght@500;600;700;800;900&display=swap" />` : ""}
           <style>
             @page { size: A4 landscape; margin: 0mm; }
-            * { font-family: Arial, Helvetica, sans-serif !important; box-sizing: border-box; }
+            * { ${compareStyle === 3 || compareStyle === 2 ? "" : "font-family: Arial, Helvetica, sans-serif !important; "}box-sizing: border-box; }
             body { 
-              font-family: Arial, Helvetica, sans-serif; 
+              font-family: ${compareStyle === 3 ? "'Outfit', Arial, Helvetica, sans-serif" : compareStyle === 2 ? "'Plus Jakarta Sans', Arial, Helvetica, sans-serif" : "Arial, Helvetica, sans-serif"}; 
               margin: 0; 
               padding: 10mm 12mm; 
               color: #1E293B; 
@@ -4824,37 +4883,41 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                     const economiaTotal = totalAPagar > plan.totalPagar ? totalAPagar - plan.totalPagar : 0
 
                     if (compareStyle === 3) {
+                      const outfitFont = "var(--font-outfit), 'Outfit', sans-serif"
                       return (
                         <div
-                          key={plan.term}
-                          className="rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between"
+                          key={`${compareStyle}-${plan.term}`}
+                          className="rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between min-h-[275px]"
                           style={{
                             backgroundColor: s.cardBg,
-                            border: `2px solid ${s.cardBorder}`,
-                            ...(s.cardTopAccent ? { borderTop: s.cardTopAccent } : {})
+                            borderTop: s.cardTopAccent || `1.5px solid ${s.cardBorder}`,
+                            borderRight: `1.5px solid ${s.cardBorder}`,
+                            borderBottom: `1.5px solid ${s.cardBorder}`,
+                            borderLeft: `1.5px solid ${s.cardBorder}`,
+                            fontFamily: outfitFont
                           }}
                         >
                           <div className="flex flex-row flex-1">
                             {/* Vertical Left Header */}
                             <div
-                              className="w-[88px] shrink-0 px-2 py-4 flex flex-col justify-center items-center text-center"
+                              className="w-[90px] shrink-0 px-2.5 py-10 flex flex-col justify-center items-center text-center"
                               style={{ background: s.headerBg }}
                             >
                               <span
-                                className="text-2xl font-black tracking-tight leading-none block"
-                                style={{ color: s.headerTitleColor }}
+                                className="text-[30px] font-black tracking-tight leading-none block tabular-nums"
+                                style={{ color: s.headerTitleColor, fontFamily: "Arial, Helvetica, sans-serif" }}
                               >
                                 {plan.term}
                               </span>
                               <span
-                                className="text-[11px] font-extrabold uppercase tracking-wider mt-1 block"
+                                className="text-xs font-extrabold uppercase tracking-widest mt-1.5 block"
                                 style={{ color: s.headerTitleColor }}
                               >
                                 Meses
                               </span>
                               {Number(plan.term) !== Number(prazo) && (
                                 <span
-                                  className="text-[9px] font-semibold leading-tight mt-2 block"
+                                  className="text-[9.5px] font-semibold leading-tight mt-2.5 block"
                                   style={{ color: s.headerSubColor }}
                                 >
                                   Plano de Amortização
@@ -4863,46 +4926,58 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                             </div>
 
                             {/* Metrics List on the right */}
-                            <div className="flex-1 p-3.5 flex flex-col justify-center space-y-2 text-xs min-w-0">
+                            <div className="flex-1 px-4 py-10 flex flex-col justify-center space-y-3 text-[13px] min-w-0">
                               <div
-                                className="flex justify-between items-center gap-2 pb-2"
+                                className="flex justify-between items-center gap-2 pb-3"
                                 style={{ borderBottom: `1px solid ${s.dividerColor}` }}
                               >
-                                <span className="font-semibold" style={{ color: s.labelColor }}>
+                                <span className="font-bold" style={{ color: s.labelColor }}>
                                   Desconto Médio
                                 </span>
-                                <span className="font-extrabold shrink-0" style={{ color: s.valueColor }}>
+                                <span
+                                  className="text-[14px] font-extrabold shrink-0 tabular-nums"
+                                  style={{ color: s.valueColor, fontFamily: outfitFont }}
+                                >
                                   {formatBRL(plan.parcelaMedia)}
                                 </span>
                               </div>
                               <div
-                                className="flex justify-between items-center gap-2 pb-2"
+                                className="flex justify-between items-center gap-2 pb-3"
                                 style={{ borderBottom: `1px solid ${s.dividerColor}` }}
                               >
-                                <span className="font-semibold" style={{ color: s.labelColor }}>
+                                <span className="font-bold" style={{ color: s.labelColor }}>
                                   Taxa Real
                                 </span>
-                                <span className="font-extrabold shrink-0" style={{ color: s.valueColor }}>
+                                <span
+                                  className="text-[14px] font-extrabold shrink-0 tabular-nums"
+                                  style={{ color: s.valueColor, fontFamily: outfitFont }}
+                                >
                                   {formatPercent(plan.taxa, 2)}
                                 </span>
                               </div>
                               <div
-                                className={cn("flex justify-between items-center gap-2", economiaTotal > 0 ? "pb-2" : "")}
+                                className={cn("flex justify-between items-center gap-2", economiaTotal > 0 ? "pb-3" : "")}
                                 style={economiaTotal > 0 ? { borderBottom: `1px solid ${s.dividerColor}` } : undefined}
                               >
-                                <span className="font-semibold" style={{ color: s.labelColor }}>
+                                <span className="font-bold" style={{ color: s.labelColor }}>
                                   Total Previsto
                                 </span>
-                                <span className="font-extrabold shrink-0" style={{ color: s.valueColor }}>
+                                <span
+                                  className="text-[14px] font-extrabold shrink-0 tabular-nums"
+                                  style={{ color: s.valueColor, fontFamily: outfitFont }}
+                                >
                                   {formatBRL(plan.totalPagar)}
                                 </span>
                               </div>
                               {economiaTotal > 0 && (
                                 <div className="flex justify-between items-center gap-2 pt-0.5">
-                                  <span className="font-bold" style={{ color: s.economyLabelColor }}>
+                                  <span className="font-extrabold" style={{ color: s.economyLabelColor }}>
                                     Economia Total
                                   </span>
-                                  <span className="font-black shrink-0" style={{ color: s.economyValueColor }}>
+                                  <span
+                                    className="text-[14px] font-black shrink-0 tabular-nums"
+                                    style={{ color: s.economyValueColor, fontFamily: outfitFont }}
+                                  >
                                     {formatBRL(economiaTotal)}
                                   </span>
                                 </div>
@@ -4912,21 +4987,21 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
 
                           {/* Valor Aprovado at the bottom of the card */}
                           <div
-                            className="px-4 py-2.5 flex items-center justify-between gap-2"
+                            className="-mt-px px-4 pt-[21px] pb-5 flex items-center justify-between gap-2"
                             style={{
-                              backgroundColor: s.economyBg,
-                              borderTop: `1px solid ${s.economyBorder}`
+                              backgroundColor: s.footerBg || s.economyBg,
+                              borderTop: s.footerBorderTop || "none"
                             }}
                           >
                             <span
-                              className="text-[11px] font-extrabold uppercase tracking-wider"
-                              style={{ color: s.economyLabelColor }}
+                              className="text-xs font-extrabold uppercase tracking-wider"
+                              style={{ color: s.footerLabelColor || s.economyLabelColor }}
                             >
                               Valor Aprovado
                             </span>
                             <span
-                              className="text-base font-black"
-                              style={{ color: s.releasedValueColor }}
+                              className="text-[20px] font-black tabular-nums"
+                              style={{ color: s.footerValueColor || s.releasedValueColor, fontFamily: outfitFont }}
                             >
                               {formatBRL(valorLiberado)}
                             </span>
@@ -4935,14 +5010,143 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                       )
                     }
 
+                    if (compareStyle === 2) {
+                      const jakartaFont = "var(--font-jakarta), 'Plus Jakarta Sans', sans-serif"
+                      return (
+                        <div
+                          key={`${compareStyle}-${plan.term}`}
+                          className="rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between"
+                          style={{
+                            backgroundColor: s.cardBg,
+                            borderTop: `1.5px solid ${s.cardBorder}`,
+                            borderRight: `1.5px solid ${s.cardBorder}`,
+                            borderBottom: `1.5px solid ${s.cardBorder}`,
+                            borderLeft: `1.5px solid ${s.cardBorder}`,
+                            fontFamily: jakartaFont
+                          }}
+                        >
+                          <div>
+                            {/* Itaú-style Left-Aligned Bank Header */}
+                            <div
+                              className="px-5 py-4 text-left min-h-[74px] flex flex-col justify-center"
+                              style={{
+                                background: s.headerBg,
+                                borderBottom: s.headerBorderBottom
+                              }}
+                            >
+                              <span
+                                className="text-[22px] font-extrabold tracking-tight leading-tight tabular-nums block"
+                                style={{ color: s.headerTitleColor }}
+                              >
+                                {plan.term} Meses
+                              </span>
+                              {Number(plan.term) !== Number(prazo) && (
+                                <span
+                                  className="text-[11px] font-medium mt-0.5 block"
+                                  style={{ color: s.headerSubColor }}
+                                >
+                                  Plano de Amortização
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Highlighted Hero Value */}
+                            <div
+                              className="px-5 pt-5 pb-4"
+                              style={{ borderBottom: `1px solid ${s.dividerColor}` }}
+                            >
+                              <span
+                                className="text-[11px] font-bold uppercase tracking-wider block"
+                                style={{ color: s.labelColor }}
+                              >
+                                Valor Liberado
+                              </span>
+                              <span
+                                className="text-[24px] font-black tracking-tight tabular-nums mt-1 block"
+                                style={{
+                                  color: s.releasedValueColor,
+                                  fontFamily: "var(--font-montserrat), 'Montserrat', sans-serif",
+                                  fontWeight: 900
+                                }}
+                              >
+                                {formatBRL(valorLiberado)}
+                              </span>
+                            </div>
+
+                            {/* Clean Bank Breakdown */}
+                            <div className="px-5 py-4 space-y-2.5 text-xs">
+                              <div
+                                className="flex justify-between items-center pb-2.5"
+                                style={{ borderBottom: `1px solid ${s.dividerColor}` }}
+                              >
+                                <span className="font-semibold" style={{ color: s.labelColor }}>
+                                  Parcela Média
+                                </span>
+                                <span className="font-extrabold tabular-nums" style={{ color: s.valueColor }}>
+                                  {formatBRL(plan.parcelaMedia)}
+                                </span>
+                              </div>
+                              <div
+                                className="flex justify-between items-center pb-2.5"
+                                style={{ borderBottom: `1px solid ${s.dividerColor}` }}
+                              >
+                                <span className="font-semibold" style={{ color: s.labelColor }}>
+                                  Taxa Mês
+                                </span>
+                                <span className="font-extrabold tabular-nums" style={{ color: s.valueColor }}>
+                                  {formatPercent(plan.taxa, 2)}
+                                </span>
+                              </div>
+                              <div className="flex justify-between items-center">
+                                <span className="font-semibold" style={{ color: s.labelColor }}>
+                                  Total Previsto
+                                </span>
+                                <span className="font-extrabold tabular-nums" style={{ color: s.valueColor }}>
+                                  {formatBRL(plan.totalPagar)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Economy Receipt Strip */}
+                          {economiaTotal > 0 && (
+                            <div className="px-5 pb-5 pt-0">
+                              <div
+                                className="rounded-xl px-4 py-3 flex items-center justify-between gap-2"
+                                style={{
+                                  backgroundColor: s.economyBg,
+                                  border: `1px solid ${s.economyBorder}`
+                                }}
+                              >
+                                <span
+                                  className="text-[11px] font-bold uppercase tracking-wider"
+                                  style={{ color: s.economyLabelColor }}
+                                >
+                                  Economia no Total
+                                </span>
+                                <span
+                                  className="text-sm font-black tabular-nums"
+                                  style={{ color: s.economyValueColor }}
+                                >
+                                  {formatBRL(economiaTotal)}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    }
+
                     return (
                       <div
-                        key={plan.term}
+                        key={`${compareStyle}-${plan.term}`}
                         className="rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between"
                         style={{
                           backgroundColor: s.cardBg,
-                          border: `2px solid ${s.cardBorder}`,
-                          ...(s.cardTopAccent ? { borderTop: s.cardTopAccent } : {})
+                          borderTop: s.cardTopAccent || `2px solid ${s.cardBorder}`,
+                          borderRight: `2px solid ${s.cardBorder}`,
+                          borderBottom: `2px solid ${s.cardBorder}`,
+                          borderLeft: `2px solid ${s.cardBorder}`
                         }}
                       >
                         <div>
