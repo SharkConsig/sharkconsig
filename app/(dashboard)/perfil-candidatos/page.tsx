@@ -755,6 +755,7 @@ export default function PerfilCandidatosPage() {
                     <option value="TODOS" className="text-slate-900 bg-white">
                       {filtroTurno !== "TODOS" ? "Limpar filtro (Todos)" : "Turno"}
                     </option>
+                    <option value="OK" className="text-slate-900 bg-white">OK</option>
                     <option value="REP TESTE" className="text-slate-900 bg-white">REP TESTE</option>
                     <option value="TURNO INCOMPATÍVEL" className="text-slate-900 bg-white">TURNO INCOMPATÍVEL</option>
                     <option value="SEM INTERESSE" className="text-slate-900 bg-white">SEM INTERESSE</option>
@@ -865,7 +866,9 @@ export default function PerfilCandidatosPage() {
                                 ? (c.turno_outros?.trim() || "OUTROS")
                                 : c.turno
                             const classeTurno =
-                              c.turno === "REP TESTE"
+                              c.turno === "OK"
+                                ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                : c.turno === "REP TESTE"
                                 ? "bg-indigo-100 text-indigo-800 border border-indigo-200"
                                 : c.turno === "TURNO INCOMPATÍVEL"
                                 ? "bg-orange-100 text-orange-800 border border-orange-200"
@@ -1226,6 +1229,7 @@ export default function PerfilCandidatosPage() {
                             className="w-full px-3 py-2 pr-8 text-xs font-bold bg-white rounded-xl border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-slate-900 appearance-none cursor-pointer"
                           >
                             <option value="">Selecione...</option>
+                            <option value="OK">OK</option>
                             <option value="REP TESTE">REP TESTE</option>
                             <option value="TURNO INCOMPATÍVEL">TURNO INCOMPATÍVEL</option>
                             <option value="SEM INTERESSE">SEM INTERESSE</option>
