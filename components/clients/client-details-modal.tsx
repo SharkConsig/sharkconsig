@@ -34,7 +34,8 @@ import {
   MessageSquare,
   FileEdit,
   ChevronDown,
-  X 
+  X,
+  Pencil
 } from "lucide-react"
 import { cn, withRetry } from "@/lib/utils"
 import { supabase } from "@/lib/supabase"
@@ -541,6 +542,158 @@ export function ClientDetailsModal({
     })
   }
 
+  const [isEditingTel1, setIsEditingTel1] = useState(false)
+  const [tel1Draft, setTel1Draft] = useState("")
+  const [isSavingTel1, setIsSavingTel1] = useState(false)
+  const [pendingConfirmTel1Edit, setPendingConfirmTel1Edit] = useState<{
+    previous: string | null
+    nextFormatted: string
+    nextDigits: string
+  } | null>(null)
+
+  const formatPhoneInput = (value: string) => {
+    const digits = value.replace(/\D/g, "").slice(0, 11)
+    if (!digits) return ""
+    if (digits.length <= 2) return `(${digits}`
+    if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`
+    if (digits.length <= 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`
+  }
+
+  const handleStartEditTel1 = () => {
+    if (!client) return
+    const raw = client.telefone_1 && client.telefone_1 !== "0" && client.telefone_1 !== "NÃO INFORMADO"
+      ? client.telefone_1
+      : ""
+    let digits = raw.replace(/\D/g, "")
+    if (digits.length > 11 && digits.startsWith("55")) {
+      digits = digits.slice(2)
+    }
+    setTel1Draft(formatPhoneInput(digits))
+    setIsEditingTel1(true)
+  }
+
+  const handleRequestConfirmTel1 = () => {
+    if (!client) return
+    const nextDigits = tel1Draft.replace(/\D/g, "")
+    if (nextDigits.length < 10 || nextDigits.length > 11) {
+      toast.error("Informe um telefone válido com DDD (10 ou 11 dígitos).")
+      return
+    }
+    const prevRaw = client.telefone_1 && client.telefone_1 !== "0" && client.telefone_1 !== "NÃO INFORMADO"
+      ? client.telefone_1
+      : ""
+    let prevDigits = prevRaw.replace(/\D/g, "")
+    if (prevDigits.length > 11 && prevDigits.startsWith("55")) {
+      prevDigits = prevDigits.slice(2)
+    }
+    if (prevDigits === nextDigits) {
+      setIsEditingTel1(false)
+      return
+    }
+    setPendingConfirmTel1Edit({
+      previous: client.telefone_1,
+      nextFormatted: formatPhoneInput(nextDigits),
+      nextDigits
+    })
+  }
+
+  const handleConfirmSaveTel1 = async () => {
+    if (!client || !pendingConfirmTel1Edit) return
+    const { nextDigits } = pendingConfirmTel1Edit
+    setIsSavingTel1(true)
+    try {
+      const cpfRaw = (client.cpf || cpf || "").replace(/\D/g, "")
+      const paddedCpf = cpfRaw.padStart(11, "0")
+      const formattedCpf = paddedCpf.length === 11
+        ? `${paddedCpf.slice(0, 3)}.${paddedCpf.slice(3, 6)}.${paddedCpf.slice(6, 9)}-${paddedCpf.slice(9)}`
+        : ""
+      const cpfVariants = Array.from(new Set([cpfRaw, paddedCpf, formattedCpf, (client.cpf || cpf).trim()].filter(Boolean)))
+      const cpfOrFilter = cpfVariants.map(c => `cpf.eq.${c}`).join(",")
+
+      const CONVENIO_TABLES: Record<ConvenioType, string[]> = {
+        siape: ['clientes', 'base_consulta_siape'],
+        governo_sp: ['governo_sp_clientes', 'base_consulta_governo_sp'],
+        prefeitura_sp: ['prefeitura_sp_clientes', 'base_consulta_prefeitura_sp'],
+        governo_pi: ['governo_pi_clientes', 'base_consulta_governo_pi'],
+        governo_ma: ['governo_ma_clientes', 'base_consulta_governo_ma'],
+        governo_rr: ['governo_rr_clientes', 'base_consulta_governo_rr'],
+        governo_rj: ['governo_rj_clientes', 'base_consulta_governo_rj'],
+        prefeitura_santo_andre: ['prefeitura_santo_andre_clientes', 'base_consulta_prefeitura_santo_andre'],
+        prefeitura_contagem: ['prefeitura_contagem_clientes', 'base_consulta_prefeitura_contagem'],
+        governo_mg: ['governo_mg_clientes', 'base_consulta_governo_mg'],
+        prefeitura_natal: ['prefeitura_natal_clientes', 'base_consulta_prefeitura_natal'],
+        prefeitura_porto_velho: ['prefeitura_porto_velho_clientes', 'base_consulta_prefeitura_porto_velho'],
+        governo_ba: ['governo_ba_clientes', 'base_consulta_governo_ba'],
+        governo_am: ['governo_am_clientes', 'base_consulta_governo_am'],
+        governo_ce: ['governo_ce_clientes', 'base_consulta_governo_ce'],
+        governo_ro: ['governo_ro_clientes', 'base_consulta_governo_ro'],
+        prefeitura_ponta_grossa: ['prefeitura_ponta_grossa_clientes', 'base_consulta_prefeitura_ponta_grossa'],
+        prefeitura_foz_do_iguacu: ['prefeitura_foz_do_iguacu_clientes', 'base_consulta_prefeitura_foz_do_iguacu'],
+        amazon_prev: ['amazon_prev_clientes', 'base_consulta_amazon_prev']
+      }
+
+      const activeType = clientType || 'siape'
+      const targetTables = CONVENIO_TABLES[activeType] || ['clientes', 'base_consulta_siape']
+
+      let anyUpdated = false
+      let lastError: any = null
+
+      await Promise.all(
+        targetTables.map(async (tableName) => {
+          try {
+            const { data, error: updError } = await supabase
+              .from(tableName)
+              .update({ telefone_1: nextDigits })
+              .or(cpfOrFilter)
+              .select('cpf')
+
+            if (updError) {
+              lastError = updError
+            } else if (Array.isArray(data) && data.length > 0) {
+              anyUpdated = true
+            }
+          } catch (err) {
+            lastError = err
+          }
+        })
+      )
+
+      if (!anyUpdated && lastError) {
+        console.error("Erro ao atualizar Telefone 1 no banco:", lastError)
+        toast.error("Erro ao salvar o Telefone 1 no banco de dados.")
+        return
+      }
+
+      const prevDigits = (client.telefone_1 || "").replace(/\D/g, "")
+      if (prevDigits && isPhoneSelected(client.telefone_1)) {
+        const updatedSelected = Array.from(new Set(
+          selectedPhones
+            .filter(sp => {
+              const c = sp.replace(/\D/g, "")
+              return c !== prevDigits && (prevDigits.length < 8 || c.slice(-8) !== prevDigits.slice(-8))
+            })
+            .concat(nextDigits)
+        ))
+        setSelectedPhones(updatedSelected)
+        if (onTelefonesSelecionadosChange) {
+          onTelefonesSelecionadosChange(paddedCpf, updatedSelected)
+        }
+      }
+
+      setClient(prev => prev ? { ...prev, telefone_1: nextDigits } : prev)
+      setProfiles(prev => prev.map(p => p.type === activeType ? { ...p, client: { ...p.client, telefone_1: nextDigits } } : p))
+      setPendingConfirmTel1Edit(null)
+      setIsEditingTel1(false)
+      toast.success("Telefone 1 atualizado com sucesso!")
+    } catch (err) {
+      console.error("Erro ao atualizar Telefone 1:", err)
+      toast.error("Erro ao salvar o Telefone 1 no banco de dados.")
+    } finally {
+      setIsSavingTel1(false)
+    }
+  }
+
   const fetchClientData = React.useCallback(async () => {
     setIsLoading(true)
     setError(null)
@@ -553,6 +706,9 @@ export function ClientDetailsModal({
     setSelectedPhones([])
     setConfirmedDisparoPhones([])
     setPendingConfirmPhone(null)
+    setIsEditingTel1(false)
+    setTel1Draft("")
+    setPendingConfirmTel1Edit(null)
     setClienteOrigem("")
     setSelectedEmpresaPhone("")
 
@@ -1807,6 +1963,9 @@ export function ClientDetailsModal({
       setSelectedPhones([])
       setConfirmedDisparoPhones([])
       setPendingConfirmPhone(null)
+      setIsEditingTel1(false)
+      setTel1Draft("")
+      setPendingConfirmTel1Edit(null)
       setClienteOrigem("")
       setSelectedEmpresaPhone("")
       setSearchEmpresaPhone("")
@@ -2271,6 +2430,8 @@ export function ClientDetailsModal({
                               setClientType(p.type);
                               setRegistrations(p.registrations);
                               setActiveRegIndex(0);
+                              setIsEditingTel1(false);
+                              setPendingConfirmTel1Edit(null);
                             }}
                             className={cn(
                               "px-4 py-2 text-[11px] font-bold uppercase tracking-wider rounded-lg transition-all border cursor-pointer",
@@ -2473,29 +2634,82 @@ export function ClientDetailsModal({
 
                       <div className="space-y-1.5">
                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Telefone 1</p>
-                        <div className="flex items-center gap-2">
-                          {isKanbanLeadModal && client.telefone_1 && client.telefone_1 !== '0' && client.telefone_1 !== 'NÃO INFORMADO' && (
+                        {isEditingTel1 ? (
+                          <div className="flex items-center gap-1.5">
                             <input
-                              type="checkbox"
-                              checked={isPhoneSelected(client.telefone_1)}
-                              onChange={(e) => handleToggleSelectedPhone(client.telefone_1, e.target.checked)}
-                              className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer accent-sky-600 shrink-0"
-                              title="Marcar como telefone em que conseguiu conversar com o cliente"
+                              type="tel"
+                              value={tel1Draft}
+                              onChange={(e) => setTel1Draft(formatPhoneInput(e.target.value))}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault()
+                                  handleRequestConfirmTel1()
+                                } else if (e.key === "Escape") {
+                                  e.preventDefault()
+                                  setIsEditingTel1(false)
+                                }
+                              }}
+                              placeholder="(00) 00000-0000"
+                              maxLength={15}
+                              autoFocus
+                              disabled={isSavingTel1}
+                              className="w-[138px] h-7 px-2 text-[12px] font-bold rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
                             />
-                          )}
-                          <p 
-                            className={cn(
-                              "text-[13px] font-bold text-slate-900",
-                              client.telefone_1 && client.telefone_1 !== '0' && client.telefone_1 !== 'NÃO INFORMADO' && "cursor-pointer hover:text-emerald-600 transition-colors"
+                            <button
+                              type="button"
+                              onClick={handleRequestConfirmTel1}
+                              disabled={isSavingTel1}
+                              className="h-7 w-7 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                              title="Salvar Telefone 1"
+                              aria-label="Salvar Telefone 1"
+                            >
+                              {isSavingTel1 ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIsEditingTel1(false)}
+                              disabled={isSavingTel1}
+                              className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-700 flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                              title="Cancelar edição"
+                              aria-label="Cancelar edição"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            {isKanbanLeadModal && client.telefone_1 && client.telefone_1 !== '0' && client.telefone_1 !== 'NÃO INFORMADO' && (
+                              <input
+                                type="checkbox"
+                                checked={isPhoneSelected(client.telefone_1)}
+                                onChange={(e) => handleToggleSelectedPhone(client.telefone_1, e.target.checked)}
+                                className="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer accent-sky-600 shrink-0"
+                                title="Marcar como telefone em que conseguiu conversar com o cliente"
+                              />
                             )}
-                            onClick={() => handlePhoneClick(client.telefone_1)}
-                          >
-                            {maskPhone(client.telefone_1)}
-                          </p>
-                          {client.telefone_1 && client.telefone_1 !== '0' && client.telefone_1 !== 'NÃO INFORMADO' && (
-                            <MessageCircle className="w-3.5 h-3.5 text-[#25D366] fill-[#25D366]/10 shrink-0" />
-                          )}
-                        </div>
+                            <p 
+                              className={cn(
+                                "text-[13px] font-bold text-slate-900",
+                                client.telefone_1 && client.telefone_1 !== '0' && client.telefone_1 !== 'NÃO INFORMADO' && "cursor-pointer hover:text-emerald-600 transition-colors"
+                              )}
+                              onClick={() => handlePhoneClick(client.telefone_1)}
+                            >
+                              {maskPhone(client.telefone_1)}
+                            </p>
+                            {client.telefone_1 && client.telefone_1 !== '0' && client.telefone_1 !== 'NÃO INFORMADO' && (
+                              <MessageCircle className="w-3.5 h-3.5 text-[#25D366] fill-[#25D366]/10 shrink-0" />
+                            )}
+                            <button
+                              type="button"
+                              onClick={handleStartEditTel1}
+                              className="p-0.5 rounded text-slate-400 hover:text-sky-600 hover:bg-sky-50 transition-colors cursor-pointer shrink-0"
+                              title="Editar Telefone 1"
+                              aria-label="Editar Telefone 1"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                       <div className="space-y-1.5">
                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Telefone 2</p>
@@ -3639,6 +3853,60 @@ export function ClientDetailsModal({
                   className="h-10 px-6 text-[11px] font-bold uppercase tracking-wider rounded-xl bg-[#171717] hover:bg-black text-white cursor-pointer"
                 >
                   Sim, confirmar
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Confirmação de alteração do Telefone 1 */}
+        {pendingConfirmTel1Edit && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[265] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          >
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
+              <div className="px-6 py-4 border-b border-amber-100 bg-amber-50/70 flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 flex items-center justify-center shrink-0">
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide">
+                    Confirmar Alteração do Telefone 1
+                  </h4>
+                </div>
+              </div>
+
+              <div className="p-6 space-y-2">
+                <p className="text-sm font-semibold text-slate-700 leading-relaxed">
+                  Deseja realmente alterar o <span className="font-black text-slate-900">Telefone 1</span>{" "}
+                  {pendingConfirmTel1Edit.previous && pendingConfirmTel1Edit.previous !== "0" && pendingConfirmTel1Edit.previous !== "NÃO INFORMADO" ? (
+                    <>
+                      de <span className="font-black text-slate-900">{maskPhone(pendingConfirmTel1Edit.previous)}</span>{" "}
+                    </>
+                  ) : null}
+                  para <span className="font-black text-emerald-700">{pendingConfirmTel1Edit.nextFormatted}</span>?
+                </p>
+              </div>
+
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSavingTel1}
+                  onClick={() => setPendingConfirmTel1Edit(null)}
+                  className="h-10 px-5 text-[11px] font-bold uppercase tracking-wider rounded-xl border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  disabled={isSavingTel1}
+                  onClick={handleConfirmSaveTel1}
+                  className="h-10 px-6 text-[11px] font-bold uppercase tracking-wider rounded-xl bg-[#171717] hover:bg-black text-white cursor-pointer flex items-center gap-2"
+                >
+                  {isSavingTel1 && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Confirmar Alteração
                 </Button>
               </div>
             </div>
