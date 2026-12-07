@@ -22,8 +22,20 @@ import {
   Crown,
   Sparkles,
   Receipt,
-  LayoutGrid
+  LayoutGrid,
+  Handshake,
+  Plus,
+  Trash2,
+  Target,
+  BarChart3,
+  Coins,
+  PiggyBank,
+  AlertTriangle,
+  Building2,
+  ChevronDown,
+  ChevronUp
 } from "lucide-react"
+import { toast } from "sonner"
 import { useAuth } from "@/context/auth-context"
 import { cn } from "@/lib/utils"
 import { supabase } from "@/lib/supabase"
@@ -782,6 +794,240 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
   const [cidadaoPmtInput, setCidadaoPmtInput] = useState<string>("")
   const [cidadaoPrazoInput, setCidadaoPrazoInput] = useState<string>("")
   const [cidadaoTaxaInput, setCidadaoTaxaInput] = useState<string>("")
+
+  // Aba Quitação State
+  const [quitacaoContratos, setQuitacaoContratos] = useState<Array<{
+    id: string
+    parcelaInput: string
+    prazoInput: string
+    saldoInput: string
+  }>>([
+    { id: "quit-1", parcelaInput: "", prazoInput: "", saldoInput: "" }
+  ])
+  const [quitacaoParcelaOtimizadaInput, setQuitacaoParcelaOtimizadaInput] = useState<string>("")
+  const [quitacaoDuracaoInput, setQuitacaoDuracaoInput] = useState<string>("")
+  const [quitacaoTrocoInput, setQuitacaoTrocoInput] = useState<string>("")
+  const [showQuitacaoCondicoesCompletas, setShowQuitacaoCondicoesCompletas] = useState<boolean>(false)
+  const [showQuitacaoLogo, setShowQuitacaoLogo] = useState<boolean>(true)
+  const [isGeneratingQuitacaoImg, setIsGeneratingQuitacaoImg] = useState<boolean>(false)
+  const quitacaoImageRef = useRef<HTMLDivElement | null>(null)
+  const quitacaoPreviewOuterRef = useRef<HTMLDivElement | null>(null)
+  const [quitacaoPreviewScale, setQuitacaoPreviewScale] = useState<number>(0.6)
+  const [quitacaoImageHeight, setQuitacaoImageHeight] = useState<number>(0)
+
+  const parseQuitacaoInput = (val: string | number | undefined | null): number => {
+    if (typeof val === "number") return isNaN(val) || !isFinite(val) ? 0 : Math.max(0, val)
+    if (!val) return 0
+    let str = String(val).replace(/[^\d.,]/g, "").trim()
+    if (!str) return 0
+
+    const lastComma = str.lastIndexOf(",")
+    const lastDot = str.lastIndexOf(".")
+
+    if (lastComma !== -1 && lastDot !== -1) {
+      if (lastComma > lastDot) {
+        str = str.replace(/\./g, "").replace(",", ".")
+      } else {
+        str = str.replace(/,/g, "")
+      }
+    } else if (lastComma !== -1) {
+      const parts = str.split(",")
+      str = parts.length > 2 ? str.replace(/,/g, "") : str.replace(",", ".")
+    } else if (lastDot !== -1) {
+      const parts = str.split(".")
+      if (parts.length > 2 || (parts[1].length === 3 && parts[0].length <= 3)) {
+        str = str.replace(/\./g, "")
+      }
+    }
+
+    const num = parseFloat(str)
+    return isNaN(num) || !isFinite(num) ? 0 : Math.max(0, num)
+  }
+
+  const quitacaoStats = useMemo(() => {
+    const parsedContracts = quitacaoContratos.map((c) => {
+      const parcelaAtual = parseQuitacaoInput(c.parcelaInput)
+      const prazoRestante = parseQuitacaoInput(c.prazoInput)
+      const saldoDevedor = parseQuitacaoInput(c.saldoInput)
+      return {
+        ...c,
+        parcelaAtual,
+        prazoRestante,
+        saldoDevedor,
+        totalContrato: parcelaAtual * prazoRestante
+      }
+    })
+
+    const parcelaTotalAtual = parsedContracts.reduce((acc, c) => acc + c.parcelaAtual, 0)
+    const saldoDevedorTotalAtual = parsedContracts.reduce((acc, c) => acc + c.saldoDevedor, 0)
+    const totalAPagarAtual = parsedContracts.reduce((acc, c) => acc + c.totalContrato, 0)
+
+    const contratosComPrazo = parsedContracts.filter((c) => c.prazoRestante > 0)
+    const prazoMedioAtual = contratosComPrazo.length > 0
+      ? contratosComPrazo.reduce((acc, c) => acc + c.prazoRestante, 0) / contratosComPrazo.length
+      : 0
+
+    const parcelaOtimizada = parseQuitacaoInput(quitacaoParcelaOtimizadaInput)
+    const duracaoProposta = parseQuitacaoInput(quitacaoDuracaoInput)
+    const trocoEmMaos = parseQuitacaoInput(quitacaoTrocoInput)
+    const totalAPagarProposta = parcelaOtimizada * duracaoProposta
+
+    const hasSituacaoAtual = parcelaTotalAtual > 0 || prazoMedioAtual > 0 || saldoDevedorTotalAtual > 0
+    const hasProposta = parcelaOtimizada > 0 && duracaoProposta > 0
+    const hasComparison = hasSituacaoAtual && hasProposta
+
+    const economiaParcela = hasComparison ? parcelaTotalAtual - parcelaOtimizada : 0
+    const reducaoPrazo = hasComparison ? prazoMedioAtual - duracaoProposta : 0
+    const economiaTotal = hasComparison ? totalAPagarAtual - totalAPagarProposta : 0
+
+    const hasVantagemParcela = hasComparison && economiaParcela > 0.005
+    const hasVantagemPrazo = hasComparison && reducaoPrazo > 0.001
+    const hasVantagemTotal = hasComparison && economiaTotal > 0.005
+
+    const vantagensCount =
+      (hasVantagemParcela ? 1 : 0) +
+      (hasVantagemPrazo ? 1 : 0) +
+      (hasVantagemTotal ? 1 : 0)
+
+    const formatMesesValue = (val: number) => {
+      if (!isFinite(val) || isNaN(val)) return "0 meses"
+      const roundedInt = Math.round(val)
+      if (Math.abs(val - roundedInt) < 0.05) {
+        return `${roundedInt} ${Math.abs(roundedInt) === 1 ? "mês" : "meses"}`
+      }
+      return `${val.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} meses`
+    }
+
+    return {
+      parsedContracts,
+      parcelaTotalAtual,
+      prazoMedioAtual,
+      saldoDevedorTotalAtual,
+      totalAPagarAtual,
+      parcelaOtimizada,
+      duracaoProposta,
+      trocoEmMaos,
+      totalAPagarProposta,
+      hasSituacaoAtual,
+      hasProposta,
+      hasComparison,
+      economiaParcela,
+      reducaoPrazo,
+      economiaTotal,
+      hasVantagemParcela,
+      hasVantagemPrazo,
+      hasVantagemTotal,
+      vantagensCount,
+      formatMesesValue
+    }
+  }, [quitacaoContratos, quitacaoParcelaOtimizadaInput, quitacaoDuracaoInput, quitacaoTrocoInput])
+
+  useEffect(() => {
+    if (activeTab !== "quitacao") return
+    const updateLayout = () => {
+      if (quitacaoPreviewOuterRef.current) {
+        const availW = quitacaoPreviewOuterRef.current.clientWidth
+        if (availW > 0) {
+          setQuitacaoPreviewScale(Math.min(0.6, availW / 820))
+        }
+      }
+      if (quitacaoImageRef.current) {
+        const h = Math.max(quitacaoImageRef.current.offsetHeight, quitacaoImageRef.current.scrollHeight)
+        if (h > 0) setQuitacaoImageHeight((prev) => (prev !== h ? h : prev))
+      }
+    }
+    updateLayout()
+    const rafId = requestAnimationFrame(updateLayout)
+    const ro = new ResizeObserver(updateLayout)
+    if (quitacaoPreviewOuterRef.current) ro.observe(quitacaoPreviewOuterRef.current)
+    if (quitacaoImageRef.current) ro.observe(quitacaoImageRef.current)
+    return () => {
+      cancelAnimationFrame(rafId)
+      ro.disconnect()
+    }
+  }, [
+    activeTab,
+    quitacaoTrocoInput,
+    showQuitacaoLogo,
+    quitacaoStats.hasComparison,
+    quitacaoStats.vantagensCount,
+    quitacaoStats.trocoEmMaos,
+    quitacaoStats.hasVantagemParcela,
+    quitacaoStats.hasVantagemPrazo,
+    quitacaoStats.hasVantagemTotal
+  ])
+
+  const handleAddQuitacaoContrato = () => {
+    setQuitacaoContratos((prev) => [
+      ...prev,
+      {
+        id: `quit-${Date.now()}-${prev.length + 1}`,
+        parcelaInput: "",
+        prazoInput: "",
+        saldoInput: ""
+      }
+    ])
+  }
+
+  const handleRemoveQuitacaoContrato = (id: string) => {
+    setQuitacaoContratos((prev) => {
+      if (prev.length <= 1) {
+        return [{ id: prev[0]?.id || "quit-1", parcelaInput: "", prazoInput: "", saldoInput: "" }]
+      }
+      return prev.filter((item) => item.id !== id)
+    })
+  }
+
+  const handleUpdateQuitacaoContrato = (
+    id: string,
+    field: "parcelaInput" | "prazoInput" | "saldoInput",
+    value: string
+  ) => {
+    setQuitacaoContratos((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
+    )
+  }
+
+  const handleGerarImagemQuitacao = async () => {
+    if (!quitacaoStats.hasComparison) {
+      toast.error("Preencha os contratos atuais e a nova proposta antes de gerar a imagem.")
+      return
+    }
+    if (quitacaoStats.vantagensCount === 0) {
+      toast.error("Operação não vantajosa: nenhum dos três critérios apresentou resultado positivo.")
+      return
+    }
+    if (!quitacaoImageRef.current || isGeneratingQuitacaoImg) return
+    setIsGeneratingQuitacaoImg(true)
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      const dataUrl = await toPng(quitacaoImageRef.current, {
+        quality: 1.0,
+        pixelRatio: 2,
+        cacheBust: true,
+        width: 820,
+        height: Math.max(quitacaoImageRef.current.offsetHeight, quitacaoImageRef.current.scrollHeight),
+        style: {
+          transform: "none",
+          margin: "0"
+        }
+      })
+      const baseName = (clienteNome.trim() || passedClient?.nome || "quitacao")
+        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .toLowerCase()
+      const link = document.createElement("a")
+      link.download = `proposta_quitacao_${baseName || "acerto_facil"}.png`
+      link.href = dataUrl
+      link.click()
+      toast.success("Imagem da proposta gerada com sucesso!")
+    } catch (err) {
+      console.error("Erro ao gerar imagem da proposta de quitação:", err)
+      toast.error("Não foi possível gerar a imagem da proposta.")
+    } finally {
+      setIsGeneratingQuitacaoImg(false)
+    }
+  }
 
   const cidadaoCalculo = useMemo(() => {
     const hasPv = cidadaoPvInput.trim() !== ""
@@ -2698,19 +2944,6 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
           </button>
 
           <button
-            onClick={() => setActiveTab("port_liberacao")}
-            className={cn(
-              "px-5 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2",
-              (activeTab === "port_liberacao" || activeTab === "amort_pos_port")
-                ? "bg-slate-900 text-white shadow-md ring-2 ring-[#00D492]"
-                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
-            )}
-          >
-            <ArrowLeftRight className={cn("w-4 h-4", (activeTab === "port_liberacao" || activeTab === "amort_pos_port") ? "text-[#00D492]" : "")} />
-            <span>Portabilidade da Liberação</span>
-          </button>
-
-          <button
             onClick={() => setActiveTab("cidadao")}
             className={cn(
               "px-5 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2",
@@ -2721,6 +2954,32 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
           >
             <Calculator className={cn("w-4 h-4", activeTab === "cidadao" ? "text-[#00D492]" : "")} />
             <span>Calculadora do Cidadão</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("quitacao")}
+            className={cn(
+              "px-5 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2",
+              activeTab === "quitacao"
+                ? "bg-slate-900 text-white shadow-md ring-2 ring-[#00D492]"
+                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+            )}
+          >
+            <Handshake className={cn("w-4 h-4", activeTab === "quitacao" ? "text-[#00D492]" : "")} />
+            <span>Quitação</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("port_liberacao")}
+            className={cn(
+              "px-5 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center gap-2",
+              (activeTab === "port_liberacao" || activeTab === "amort_pos_port")
+                ? "bg-slate-900 text-white shadow-md ring-2 ring-[#00D492]"
+                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+            )}
+          >
+            <ArrowLeftRight className={cn("w-4 h-4", (activeTab === "port_liberacao" || activeTab === "amort_pos_port") ? "text-[#00D492]" : "")} />
+            <span>Portabilidade da Liberação</span>
           </button>
         </div>
 
@@ -4102,6 +4361,1031 @@ export default function CalculadoraPage({ clientMargins, isEmbedded, client: pas
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* VIEW 6: CALCULADORA DE QUITAÇÃO */}
+        {activeTab === "quitacao" && (
+          <div className="space-y-6">
+            {/* Cabeçalho da Tela de Quitação */}
+            <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+              <div className="flex items-center gap-2 font-bold text-xs uppercase tracking-wider text-[#00D492] mb-2">
+                <Handshake className="w-4 h-4 text-[#00D492]" />
+                <span>CALCULADORA DE QUITAÇÃO</span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Compare um ou mais contratos atuais com a nossa proposta e veja a economia obtida.
+              </p>
+            </div>
+
+            {/* BLOCOS 1 E 2 LADO A LADO */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+              {/* BLOCO 1 — SITUAÇÃO ATUAL */}
+              <div className="lg:col-span-7 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-sm flex flex-col justify-between space-y-5">
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                        <FileText className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-base font-extrabold text-slate-900 leading-tight">
+                          Situação Atual
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Informe os contratos que serão quitados.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Cabeçalho das colunas (desktop) */}
+                  <div className="hidden sm:grid sm:grid-cols-12 gap-3 px-1 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <div className="col-span-2">Contrato</div>
+                    <div className="col-span-3">Parcela atual</div>
+                    <div className="col-span-3">Prazo restante</div>
+                    <div className="col-span-3">Saldo devedor</div>
+                    <div className="col-span-1 text-center"></div>
+                  </div>
+
+                  {/* Lista dinâmica de contratos */}
+                  <div className="space-y-3">
+                    {quitacaoContratos.map((contrato, idx) => (
+                      <div
+                        key={contrato.id}
+                        className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-3 items-center bg-slate-50/70 sm:bg-transparent p-3 sm:p-0 rounded-xl sm:rounded-none border border-slate-100 sm:border-0"
+                      >
+                        <div className="sm:col-span-2 flex items-center justify-between">
+                          <span className="text-xs sm:text-[13px] font-bold text-slate-800">
+                            Contrato {idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveQuitacaoContrato(contrato.id)}
+                            className="sm:hidden p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                            title={quitacaoContratos.length <= 1 ? "Limpar contrato" : "Remover contrato"}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="sm:hidden block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Parcela atual
+                          </label>
+                          <div className="relative flex items-center bg-slate-50 border border-slate-300 rounded-lg focus-within:ring-2 focus-within:ring-slate-900">
+                            <span className="pl-2.5 text-xs font-bold text-slate-500 select-none">R$</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={contrato.parcelaInput}
+                              onChange={(e) => handleUpdateQuitacaoContrato(contrato.id, "parcelaInput", e.target.value)}
+                              placeholder="0,00"
+                              className="w-full bg-transparent px-2 py-2 text-sm font-semibold text-slate-900 focus:outline-none text-right tabular-nums"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="sm:hidden block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Prazo restante
+                          </label>
+                          <div className="relative flex items-center bg-slate-50 border border-slate-300 rounded-lg focus-within:ring-2 focus-within:ring-slate-900">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={contrato.prazoInput}
+                              onChange={(e) => handleUpdateQuitacaoContrato(contrato.id, "prazoInput", e.target.value.replace(/[^\d.,]/g, ""))}
+                              placeholder="0"
+                              className="w-full bg-transparent pl-2.5 pr-1 py-2 text-sm font-semibold text-slate-900 focus:outline-none tabular-nums"
+                            />
+                            <span className="pr-2.5 text-[11px] font-semibold text-slate-500 select-none">meses</span>
+                          </div>
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="sm:hidden block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Saldo devedor
+                          </label>
+                          <div className="relative flex items-center bg-slate-50 border border-slate-300 rounded-lg focus-within:ring-2 focus-within:ring-slate-900">
+                            <span className="pl-2.5 text-xs font-bold text-slate-500 select-none">R$</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={contrato.saldoInput}
+                              onChange={(e) => handleUpdateQuitacaoContrato(contrato.id, "saldoInput", e.target.value)}
+                              placeholder="0,00"
+                              className="w-full bg-transparent px-2 py-2 text-sm font-semibold text-slate-900 focus:outline-none text-right tabular-nums"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="hidden sm:flex sm:col-span-1 justify-center">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveQuitacaoContrato(contrato.id)}
+                            className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                            title={quitacaoContratos.length <= 1 ? "Limpar contrato" : "Remover contrato"}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={handleAddQuitacaoContrato}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Adicionar contrato</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Consolidado — Situação Atual (sem Prazo final) */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                    <LayoutGrid className="w-4 h-4 text-slate-600" />
+                    <span>Consolidado — Situação Atual</span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                    <div className="bg-white border border-slate-200/80 rounded-lg p-2.5">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        Parcela total
+                      </span>
+                      <span className="block text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                        {formatBRL(quitacaoStats.parcelaTotalAtual)}
+                      </span>
+                    </div>
+
+                    <div className="bg-white border border-slate-200/80 rounded-lg p-2.5">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        Prazo médio
+                      </span>
+                      <span className="block text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                        {quitacaoStats.formatMesesValue(quitacaoStats.prazoMedioAtual)}
+                      </span>
+                    </div>
+
+                    <div className="bg-white border border-slate-200/80 rounded-lg p-2.5">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        Saldo devedor total
+                      </span>
+                      <span className="block text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                        {formatBRL(quitacaoStats.saldoDevedorTotalAtual)}
+                      </span>
+                    </div>
+
+                    <div className="bg-white border border-slate-200/80 rounded-lg p-2.5">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        Total a pagar
+                      </span>
+                      <span className="block text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                        {formatBRL(quitacaoStats.totalAPagarAtual)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* BLOCO 2 — NOSSA PROPOSTA */}
+              <div className="lg:col-span-5 bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-sm flex flex-col justify-between space-y-5">
+                <div className="space-y-5">
+                  <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                      <Target className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-extrabold text-slate-900 leading-tight">
+                        Nossa Proposta
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Simule a nova condição da operação.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <label className="text-xs sm:text-[13px] font-bold text-slate-700">
+                        Parcela otimizada
+                      </label>
+                      <div className="w-44 sm:w-48 flex items-center bg-slate-50 border border-slate-300 rounded-lg focus-within:ring-2 focus-within:ring-slate-900">
+                        <span className="pl-3 text-xs font-bold text-slate-500 select-none">R$</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={quitacaoParcelaOtimizadaInput}
+                          onChange={(e) => setQuitacaoParcelaOtimizadaInput(e.target.value)}
+                          placeholder="0,00"
+                          className="w-full bg-transparent px-3 py-2 text-sm font-bold text-slate-900 focus:outline-none text-right tabular-nums"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <label className="text-xs sm:text-[13px] font-bold text-slate-700">
+                        Duração (prazo)
+                      </label>
+                      <div className="w-44 sm:w-48 flex items-center bg-slate-50 border border-slate-300 rounded-lg focus-within:ring-2 focus-within:ring-slate-900">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={quitacaoDuracaoInput}
+                          onChange={(e) => setQuitacaoDuracaoInput(e.target.value.replace(/[^\d.,]/g, ""))}
+                          placeholder="0"
+                          className="w-full bg-transparent pl-3 pr-1 py-2 text-sm font-bold text-slate-900 focus:outline-none tabular-nums"
+                        />
+                        <span className="pr-3 text-xs font-semibold text-slate-500 select-none">meses</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <label className="text-xs sm:text-[13px] font-bold text-slate-700">
+                        Total a pagar
+                      </label>
+                      <div className="w-44 sm:w-48 bg-slate-100 border border-slate-200 rounded-lg px-3 py-2 text-sm font-extrabold text-slate-900 text-right tabular-nums">
+                        {formatBRL(quitacaoStats.totalAPagarProposta)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <label className="text-xs sm:text-[13px] font-bold text-slate-700 flex items-center gap-1.5">
+                        <span>Troco em mãos</span>
+                        <span className="text-[10px] font-semibold text-slate-400">(opcional)</span>
+                        <span
+                          title="Se preenchido com valor maior que zero, aparecerá na imagem comercial da proposta."
+                          className="text-slate-400 hover:text-slate-600 cursor-help"
+                        >
+                          <Info className="w-3.5 h-3.5" />
+                        </span>
+                      </label>
+                      <div className="w-44 sm:w-48 flex items-center bg-slate-50 border border-slate-300 rounded-lg focus-within:ring-2 focus-within:ring-slate-900">
+                        <span className="pl-3 text-xs font-bold text-slate-500 select-none">R$</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={quitacaoTrocoInput}
+                          onChange={(e) => setQuitacaoTrocoInput(e.target.value)}
+                          placeholder="0,00"
+                          className="w-full bg-transparent px-3 py-2 text-sm font-bold text-slate-900 focus:outline-none text-right tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-[11px] text-slate-500 leading-relaxed">
+                  O <strong className="text-slate-700">Total a pagar</strong> da proposta é calculado automaticamente (<strong className="text-slate-700">Parcela otimizada × Duração</strong>) e fica oculto no resumo visual da imagem comercial, constando nas condições completas.
+                </div>
+              </div>
+            </div>
+
+            {/* BLOCO 3 — RESULTADO DA COMPARAÇÃO */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    <BarChart3 className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900 leading-tight">
+                      Resultado da Comparação
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Vantagens da nossa proposta em relação à situação atual.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Indicador de quantos dos 3 critérios têm vantagem */}
+                {quitacaoStats.hasComparison ? (
+                  <div
+                    className={cn(
+                      "px-3.5 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-2 shrink-0",
+                      quitacaoStats.vantagensCount >= 2
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                        : quitacaoStats.vantagensCount === 1
+                          ? "bg-amber-50 border-amber-200 text-amber-800"
+                          : "bg-red-50 border-red-200 text-red-700"
+                    )}
+                  >
+                    {quitacaoStats.vantagensCount >= 2 ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      {quitacaoStats.vantagensCount === 0
+                        ? "0 de 3 critérios vantajosos — Operação não vantajosa"
+                        : quitacaoStats.vantagensCount >= 2
+                          ? `Vantagem em ${quitacaoStats.vantagensCount} de 3 critérios`
+                          : "Vantagem em 1 de 3 critérios — Objetivo comercial: mín. 2 de 3"}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-xs font-semibold shrink-0">
+                    Preencha os dois blocos para comparar os 3 critérios
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Critério 1: Economia na parcela */}
+                {(() => {
+                  const val = quitacaoStats.economiaParcela
+                  const isPos = quitacaoStats.hasComparison && val > 0.005
+                  const isNeg = quitacaoStats.hasComparison && val < -0.005
+                  return (
+                    <div
+                      className={cn(
+                        "rounded-xl border p-4 flex items-center justify-between gap-3 transition-colors",
+                        isPos
+                          ? "bg-emerald-50/60 border-emerald-200"
+                          : isNeg
+                            ? "bg-red-50/60 border-red-200"
+                            : "bg-slate-50 border-slate-200"
+                      )}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={cn(
+                            "w-10 h-10 rounded-xl flex items-center justify-center shrink-0",
+                            isPos
+                              ? "bg-emerald-100 text-emerald-700"
+                              : isNeg
+                                ? "bg-red-100 text-red-600"
+                                : "bg-white border border-slate-200 text-slate-600"
+                          )}
+                        >
+                          <Coins className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-xs font-bold text-slate-600">
+                            Economia na parcela
+                          </span>
+                          <span
+                            className={cn(
+                              "block text-xl sm:text-2xl font-black tracking-tight tabular-nums mt-0.5",
+                              isPos
+                                ? "text-emerald-700"
+                                : isNeg
+                                  ? "text-red-700"
+                                  : "text-slate-900"
+                            )}
+                          >
+                            {formatBRL(val)}
+                          </span>
+                        </div>
+                      </div>
+                      {quitacaoStats.hasComparison && (
+                        <span
+                          className={cn(
+                            "px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider shrink-0",
+                            isPos
+                              ? "bg-emerald-600 text-white"
+                              : isNeg
+                                ? "bg-red-600 text-white"
+                                : "bg-slate-200 text-slate-700"
+                          )}
+                        >
+                          {isPos ? "Vantagem" : isNeg ? "Desvantagem" : "Neutro"}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })()}
+
+                {/* Critério 2: Redução no prazo */}
+                {(() => {
+                  const val = quitacaoStats.reducaoPrazo
+                  const isPos = quitacaoStats.hasComparison && val > 0.001
+                  const isNeg = quitacaoStats.hasComparison && val < -0.001
+                  return (
+                    <div
+                      className={cn(
+                        "rounded-xl border p-4 flex items-center justify-between gap-3 transition-colors",
+                        isPos
+                          ? "bg-emerald-50/60 border-emerald-200"
+                          : isNeg
+                            ? "bg-red-50/60 border-red-200"
+                            : "bg-slate-50 border-slate-200"
+                      )}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={cn(
+                            "w-10 h-10 rounded-xl flex items-center justify-center shrink-0",
+                            isPos
+                              ? "bg-emerald-100 text-emerald-700"
+                              : isNeg
+                                ? "bg-red-100 text-red-600"
+                                : "bg-white border border-slate-200 text-slate-600"
+                          )}
+                        >
+                          <Calendar className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-xs font-bold text-slate-600">
+                            Redução no prazo
+                          </span>
+                          <span
+                            className={cn(
+                              "block text-xl sm:text-2xl font-black tracking-tight tabular-nums mt-0.5",
+                              isPos
+                                ? "text-emerald-700"
+                                : isNeg
+                                  ? "text-red-700"
+                                  : "text-slate-900"
+                            )}
+                          >
+                            {quitacaoStats.formatMesesValue(val)}
+                          </span>
+                        </div>
+                      </div>
+                      {quitacaoStats.hasComparison && (
+                        <span
+                          className={cn(
+                            "px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider shrink-0",
+                            isPos
+                              ? "bg-emerald-600 text-white"
+                              : isNeg
+                                ? "bg-red-600 text-white"
+                                : "bg-slate-200 text-slate-700"
+                          )}
+                        >
+                          {isPos ? "Vantagem" : isNeg ? "Desvantagem" : "Neutro"}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })()}
+
+                {/* Critério 3: Economia total */}
+                {(() => {
+                  const val = quitacaoStats.economiaTotal
+                  const isPos = quitacaoStats.hasComparison && val > 0.005
+                  const isNeg = quitacaoStats.hasComparison && val < -0.005
+                  return (
+                    <div
+                      className={cn(
+                        "rounded-xl border p-4 flex items-center justify-between gap-3 transition-colors",
+                        isPos
+                          ? "bg-emerald-50/60 border-emerald-200"
+                          : isNeg
+                            ? "bg-red-50/60 border-red-200"
+                            : "bg-slate-50 border-slate-200"
+                      )}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={cn(
+                            "w-10 h-10 rounded-xl flex items-center justify-center shrink-0",
+                            isPos
+                              ? "bg-emerald-100 text-emerald-700"
+                              : isNeg
+                                ? "bg-red-100 text-red-600"
+                                : "bg-white border border-slate-200 text-slate-600"
+                          )}
+                        >
+                          <PiggyBank className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-xs font-bold text-slate-600">
+                            Economia total
+                          </span>
+                          <span
+                            className={cn(
+                              "block text-xl sm:text-2xl font-black tracking-tight tabular-nums mt-0.5",
+                              isPos
+                                ? "text-emerald-700"
+                                : isNeg
+                                  ? "text-red-700"
+                                  : "text-slate-900"
+                            )}
+                          >
+                            {formatBRL(val)}
+                          </span>
+                        </div>
+                      </div>
+                      {quitacaoStats.hasComparison && (
+                        <span
+                          className={cn(
+                            "px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider shrink-0",
+                            isPos
+                              ? "bg-emerald-600 text-white"
+                              : isNeg
+                                ? "bg-red-600 text-white"
+                                : "bg-slate-200 text-slate-700"
+                          )}
+                        >
+                          {isPos ? "Vantagem" : isNeg ? "Desvantagem" : "Neutro"}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })()}
+              </div>
+
+              {/* Ações: Condições completas */}
+              <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-start gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowQuitacaoCondicoesCompletas((prev) => !prev)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-slate-500" />
+                  <span>Condições Completas da Proposta</span>
+                  {showQuitacaoCondicoesCompletas ? (
+                    <ChevronUp className="w-4 h-4 text-slate-500" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-500" />
+                  )}
+                </button>
+              </div>
+
+              {/* Condições Completas (inclui Total a pagar da proposta e eventuais desvantagens) */}
+              {showQuitacaoCondicoesCompletas && (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-slate-800 uppercase tracking-wider text-[11px]">
+                      Condições Completas para Apresentação Pré-Contratação
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="bg-white border border-slate-200 rounded-lg p-3">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase">
+                        Total a pagar (Nossa Proposta)
+                      </span>
+                      <span className="block text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                        {formatBRL(quitacaoStats.totalAPagarProposta)}
+                      </span>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-lg p-3">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase">
+                        Diferença na Parcela
+                      </span>
+                      <span className={cn("block text-sm font-extrabold mt-0.5 tabular-nums", quitacaoStats.economiaParcela < 0 ? "text-red-700" : "text-slate-900")}>
+                        {formatBRL(quitacaoStats.economiaParcela)}
+                      </span>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-lg p-3">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase">
+                        Diferença no Prazo
+                      </span>
+                      <span className={cn("block text-sm font-extrabold mt-0.5 tabular-nums", quitacaoStats.reducaoPrazo < 0 ? "text-red-700" : "text-slate-900")}>
+                        {quitacaoStats.formatMesesValue(quitacaoStats.reducaoPrazo)}
+                      </span>
+                    </div>
+                    <div className="bg-white border border-slate-200 rounded-lg p-3">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase">
+                        Diferença no Total a Pagar
+                      </span>
+                      <span className={cn("block text-sm font-extrabold mt-0.5 tabular-nums", quitacaoStats.economiaTotal < 0 ? "text-red-700" : "text-slate-900")}>
+                        {formatBRL(quitacaoStats.economiaTotal)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* PRÉVIA DA IMAGEM COMERCIAL — ACERTO FÁCIL */}
+            <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#00D492]" />
+                  <h3 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
+                    Imagem Comercial — Apresentação ao Cliente
+                  </h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showQuitacaoLogo}
+                    onClick={() => setShowQuitacaoLogo((prev) => !prev)}
+                    className={cn(
+                      "inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer",
+                      showQuitacaoLogo
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                        : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                    )}
+                  >
+                    <span>Exibir logo Acerto Fácil</span>
+                    <span
+                      className={cn(
+                        "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+                        showQuitacaoLogo ? "bg-emerald-600" : "bg-slate-300"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform",
+                          showQuitacaoLogo ? "translate-x-3.5" : "translate-x-0.5"
+                        )}
+                      />
+                    </span>
+                  </button>
+                  {quitacaoStats.hasComparison && quitacaoStats.vantagensCount > 0 && (
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Atualizada automaticamente com base nos dados preenchidos acima
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {!quitacaoStats.hasComparison ? (
+                <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-8 text-center space-y-1.5">
+                  <p className="text-sm font-bold text-slate-700">
+                    Preencha ao menos um contrato na Situação Atual e os dados de Nossa Proposta
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    A imagem comercial da Acerto Fácil será montada automaticamente aqui, pronta para emissão.
+                  </p>
+                </div>
+              ) : quitacaoStats.vantagensCount === 0 ? (
+                <div className="bg-red-50 border border-red-200 rounded-xl p-6 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                  <div className="w-11 h-11 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-black text-red-800 uppercase tracking-wide">
+                      Operação Não Vantajosa
+                    </h4>
+                    <p className="text-xs font-medium text-red-700 leading-relaxed">
+                      Nenhum dos três critérios (Economia na parcela, Redução no prazo ou Economia total) apresentou resultado positivo. Conforme regra comercial, esta operação não deve ser apresentada na imagem resumida ao cliente. Consulte os números completos em <strong>Condições Completas da Proposta</strong>.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div ref={quitacaoPreviewOuterRef} className="w-full overflow-hidden flex justify-center py-1">
+                  <div
+                    className="mx-auto overflow-hidden shrink-0 rounded-[20px] shadow-lg"
+                    style={{
+                      width: `${Math.round(820 * quitacaoPreviewScale)}px`,
+                      height: quitacaoImageHeight > 0 ? `${Math.ceil(quitacaoImageHeight * quitacaoPreviewScale)}px` : "auto"
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "820px",
+                        transform: `scale(${quitacaoPreviewScale})`,
+                        transformOrigin: "top left"
+                      }}
+                    >
+                      {(() => {
+                        const benefits: Array<{
+                          key: string
+                          label: string
+                          value: string
+                          icon: "coins" | "calendar" | "piggy"
+                        }> = []
+
+                        if (quitacaoStats.hasVantagemParcela) {
+                          benefits.push({
+                            key: "parcela",
+                            label: "Economia inicial na parcela",
+                            value: formatBRL(quitacaoStats.economiaParcela),
+                            icon: "coins"
+                          })
+                        }
+                        if (quitacaoStats.hasVantagemPrazo) {
+                          benefits.push({
+                            key: "prazo",
+                            label: "Redução no prazo",
+                            value: quitacaoStats.formatMesesValue(quitacaoStats.reducaoPrazo),
+                            icon: "calendar"
+                          })
+                        }
+                        if (quitacaoStats.hasVantagemTotal) {
+                          benefits.push({
+                            key: "total",
+                            label: "Economia total",
+                            value: formatBRL(quitacaoStats.economiaTotal),
+                            icon: "piggy"
+                          })
+                        }
+
+                        const interFont = "var(--font-inter), 'Inter', sans-serif"
+
+                        return (
+                          <div
+                            ref={quitacaoImageRef}
+                            className="w-[820px] shrink-0 overflow-hidden select-none"
+                            style={{
+                              backgroundColor: "#F4F7FA",
+                              fontFamily: interFont
+                            }}
+                          >
+                            {/* TOPO INSTITUCIONAL ACERTO FÁCIL */}
+                            <div
+                              className="relative overflow-hidden px-8 py-6 flex items-center justify-between gap-6"
+                              style={{
+                                background: "linear-gradient(105deg, #061D36 0%, #0C3159 62%, #0F4073 100%)"
+                              }}
+                            >
+                              {/* Curva decorativa verde Acerto Fácil */}
+                              <div
+                                className="pointer-events-none absolute -right-12 -bottom-16 w-72 h-48 rounded-full"
+                                style={{
+                                  background: "radial-gradient(circle at 40% 40%, #52D037 0%, #168C2E 58%, rgba(22, 140, 46, 0) 76%)",
+                                  opacity: 0.92
+                                }}
+                              />
+                              <div
+                                className="pointer-events-none absolute right-20 -bottom-24 w-60 h-44 rounded-full"
+                                style={{
+                                  backgroundColor: "rgba(38, 179, 75, 0.25)"
+                                }}
+                              />
+
+                              <div className="relative z-10 flex items-center justify-between gap-6 w-full">
+                                <div className="min-w-0 flex-1">
+                                  <div
+                                    className="text-[29px] font-black tracking-tight leading-tight"
+                                    style={{ color: "#FFFFFF" }}
+                                  >
+                                    Proposta de Quitação
+                                  </div>
+                                  <div
+                                    className="text-[14.5px] font-medium leading-snug mt-1"
+                                    style={{ color: "rgba(255,255,255,0.9)" }}
+                                  >
+                                    Solução para encerrar seus contratos e melhorar suas condições.
+                                  </div>
+                                </div>
+
+                                {showQuitacaoLogo && (
+                                  <>
+                                    <div
+                                      className="w-[1.5px] h-14 shrink-0"
+                                      style={{ backgroundColor: "rgba(255,255,255,0.28)" }}
+                                    />
+
+                                    {/* Marca Acerto Fácil */}
+                                    <div className="flex items-center justify-center shrink-0">
+                                      <img
+                                        src="/logo-acerto.png"
+                                        alt="Acerto Fácil - Promotora de Crédito"
+                                        className="h-12 w-auto object-contain block"
+                                      />
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* CORPO DA IMAGEM COMERCIAL */}
+                            <div className="px-7 py-6 space-y-5">
+                              {/* BLOCOS 1 E 2 DA IMAGEM */}
+                              <div className="grid grid-cols-2 gap-5 items-stretch">
+                                {/* BLOCO 1 — SITUAÇÃO ATUAL */}
+                                <div
+                                  className="rounded-[18px] overflow-hidden flex flex-col"
+                                  style={{
+                                    backgroundColor: "#FFFFFF",
+                                    border: "1.5px solid #D9E2EC",
+                                    boxShadow: "0 6px 18px rgba(15, 23, 42, 0.05)"
+                                  }}
+                                >
+                                  <div
+                                    className="px-5 py-4 flex items-center gap-3.5"
+                                    style={{
+                                      backgroundColor: "#E8EFF6",
+                                      borderBottom: "1px solid #D9E2EC"
+                                    }}
+                                  >
+                                    <div
+                                      className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                                      style={{ backgroundColor: "#FFFFFF", border: "1px solid #CBD5E1", color: "#0F2942" }}
+                                    >
+                                      <FileText className="w-5 h-5" />
+                                    </div>
+                                    <div>
+                                      <div className="text-[21px] font-black leading-tight" style={{ color: "#0B2239" }}>
+                                        Situação Atual
+                                      </div>
+                                      <div className="text-[12.5px] font-medium mt-0.5" style={{ color: "#475569" }}>
+                                        Consolidação dos contratos vigentes.
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="px-5 py-2 flex-1 flex flex-col justify-center">
+                                    <div
+                                      className="py-3.5 flex items-center justify-between gap-3"
+                                      style={{ borderBottom: "1px solid #E2E8F0" }}
+                                    >
+                                      <span className="text-[15.5px] font-bold" style={{ color: "#1E293B" }}>
+                                        Parcela atual
+                                      </span>
+                                      <span className="text-[20px] font-black tabular-nums" style={{ color: "#0B2239" }}>
+                                        {formatBRL(quitacaoStats.parcelaTotalAtual)}
+                                      </span>
+                                    </div>
+
+                                    <div
+                                      className="py-3.5 flex items-center justify-between gap-3"
+                                      style={{ borderBottom: "1px solid #E2E8F0" }}
+                                    >
+                                      <span className="text-[15.5px] font-bold" style={{ color: "#1E293B" }}>
+                                        Prazo atual
+                                      </span>
+                                      <span className="text-[20px] font-black tabular-nums" style={{ color: "#0B2239" }}>
+                                        {quitacaoStats.formatMesesValue(quitacaoStats.prazoMedioAtual)}
+                                      </span>
+                                    </div>
+
+                                    <div
+                                      className="py-3.5 flex items-center justify-between gap-3"
+                                      style={{ borderBottom: "1px solid #E2E8F0" }}
+                                    >
+                                      <span className="text-[15.5px] font-bold" style={{ color: "#1E293B" }}>
+                                        Saldo devedor total
+                                      </span>
+                                      <span className="text-[20px] font-black tabular-nums" style={{ color: "#0B2239" }}>
+                                        {formatBRL(quitacaoStats.saldoDevedorTotalAtual)}
+                                      </span>
+                                    </div>
+
+                                    <div className="py-3.5 flex items-center justify-between gap-3">
+                                      <span className="text-[15.5px] font-bold" style={{ color: "#1E293B" }}>
+                                        Total a pagar
+                                      </span>
+                                      <span className="text-[20px] font-black tabular-nums" style={{ color: "#0B2239" }}>
+                                        {formatBRL(quitacaoStats.totalAPagarAtual)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* BLOCO 2 — NOSSA PROPOSTA (sem Total a pagar) */}
+                                <div
+                                  className="rounded-[18px] overflow-hidden flex flex-col"
+                                  style={{
+                                    backgroundColor: "#FFFFFF",
+                                    border: "1.5px solid #96CFA0",
+                                    boxShadow: "0 6px 18px rgba(14, 116, 40, 0.08)"
+                                  }}
+                                >
+                                  <div
+                                    className="relative overflow-hidden px-5 py-4 flex items-center gap-3.5"
+                                    style={{
+                                      background: "linear-gradient(110deg, #095C16 0%, #107E1E 62%, #29A832 100%)"
+                                    }}
+                                  >
+                                    <div
+                                      className="pointer-events-none absolute -right-8 -top-8 w-40 h-32 rounded-full"
+                                      style={{ backgroundColor: "rgba(128, 232, 95, 0.25)" }}
+                                    />
+                                    <div
+                                      className="relative z-10 w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                                      style={{ border: "2px solid rgba(255,255,255,0.88)", color: "#FFFFFF" }}
+                                    >
+                                      <CheckCircle2 className="w-5 h-5" />
+                                    </div>
+                                    <div className="relative z-10">
+                                      <div className="text-[21px] font-black leading-tight" style={{ color: "#FFFFFF" }}>
+                                        Nossa Proposta
+                                      </div>
+                                      <div className="text-[12.5px] font-medium mt-0.5" style={{ color: "rgba(255,255,255,0.92)" }}>
+                                        Nova condição para quitação.
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="px-5 py-3 flex-1 flex flex-col justify-center gap-1">
+                                    <div
+                                      className="py-3.5 flex items-center justify-between gap-3"
+                                      style={{ borderBottom: "1px solid #E2E8F0" }}
+                                    >
+                                      <span className="text-[15.5px] font-bold" style={{ color: "#1E293B" }}>
+                                        Parcela otimizada
+                                      </span>
+                                      <span className="text-[22px] font-black tabular-nums" style={{ color: "#0D6A1A" }}>
+                                        {formatBRL(quitacaoStats.parcelaOtimizada)}
+                                      </span>
+                                    </div>
+
+                                    <div
+                                      className="py-3.5 flex items-center justify-between gap-3"
+                                      style={quitacaoStats.trocoEmMaos > 0 ? { borderBottom: "1px solid #E2E8F0" } : undefined}
+                                    >
+                                      <span className="text-[15.5px] font-bold" style={{ color: "#1E293B" }}>
+                                        Duração
+                                      </span>
+                                      <span className="text-[21px] font-black tabular-nums" style={{ color: "#0D6A1A" }}>
+                                        {quitacaoStats.formatMesesValue(quitacaoStats.duracaoProposta)}
+                                      </span>
+                                    </div>
+
+                                    {quitacaoStats.trocoEmMaos > 0 && (
+                                      <div
+                                        className="mt-2 rounded-xl px-4 py-3 flex items-center justify-between gap-3 w-full shrink-0"
+                                        style={{
+                                          backgroundColor: "#E5F4E6",
+                                          border: "1px solid #C2E5C4"
+                                        }}
+                                      >
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          <Coins className="w-5 h-5 shrink-0" style={{ color: "#157822" }} />
+                                          <span className="text-[15.5px] font-bold whitespace-nowrap" style={{ color: "#0F2942" }}>
+                                            Troco em mãos
+                                          </span>
+                                        </div>
+                                        <span className="text-[21px] font-black tabular-nums whitespace-nowrap shrink-0" style={{ color: "#0D6A1A" }}>
+                                          {formatBRL(quitacaoStats.trocoEmMaos)}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* BLOCO 3 — PRINCIPAIS BENEFÍCIOS DA PROPOSTA (APENAS POSITIVOS) */}
+                              <div
+                                className="rounded-[18px] p-5 space-y-3.5"
+                                style={{
+                                  backgroundColor: "#FFFFFF",
+                                  border: "1.5px solid #D9E2EC",
+                                  boxShadow: "0 6px 18px rgba(15, 23, 42, 0.05)"
+                                }}
+                              >
+                                <div className="flex items-center gap-2.5">
+                                  <BarChart3 className="w-5 h-5" style={{ color: "#157822" }} />
+                                  <span className="text-[20px] font-black tracking-tight" style={{ color: "#0B2239" }}>
+                                    Principais Benefícios da Proposta
+                                  </span>
+                                </div>
+
+                                <div
+                                  className="rounded-2xl overflow-hidden grid"
+                                  style={{
+                                    backgroundColor: "#F0F7F1",
+                                    border: "1px solid #D1E7D5",
+                                    gridTemplateColumns: `repeat(${benefits.length}, minmax(0, 1fr))`
+                                  }}
+                                >
+                                  {benefits.map((b, bIdx) => (
+                                    <div
+                                      key={b.key}
+                                      className="px-5 py-4 flex flex-col justify-center items-center text-center"
+                                      style={{
+                                        borderRight: bIdx < benefits.length - 1 ? "1px solid #CDE3D1" : "none"
+                                      }}
+                                    >
+                                      <div className="flex items-center justify-center gap-2 mb-1.5">
+                                        {b.icon === "coins" && <Coins className="w-5 h-5 shrink-0" style={{ color: "#157822" }} />}
+                                        {b.icon === "calendar" && <Calendar className="w-5 h-5 shrink-0" style={{ color: "#157822" }} />}
+                                        {b.icon === "piggy" && <PiggyBank className="w-5 h-5 shrink-0" style={{ color: "#157822" }} />}
+                                        <span className="text-[14px] font-bold" style={{ color: "#0B2239" }}>
+                                          {b.label}
+                                        </span>
+                                      </div>
+                                      <div
+                                        className="text-[27px] font-black tracking-tight leading-tight tabular-nums"
+                                        style={{ color: "#0D6A1A" }}
+                                      >
+                                        {b.value}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })()}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-center sm:justify-end">
+                <button
+                  type="button"
+                  onClick={handleGerarImagemQuitacao}
+                  disabled={!quitacaoStats.hasComparison || quitacaoStats.vantagensCount === 0 || isGeneratingQuitacaoImg}
+                  className={cn(
+                    "px-6 py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md transition-all",
+                    !quitacaoStats.hasComparison || quitacaoStats.vantagensCount === 0
+                      ? "bg-slate-200 text-slate-500 cursor-not-allowed shadow-none"
+                      : "bg-slate-900 hover:bg-slate-800 text-white cursor-pointer"
+                  )}
+                >
+                  <Download className={cn("w-4 h-4", (!quitacaoStats.hasComparison || quitacaoStats.vantagensCount === 0) ? "text-slate-400" : "text-[#00D492]")} />
+                  <span>
+                    {isGeneratingQuitacaoImg ? "Gerando imagem..." : "Gerar imagem da proposta"}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </main>
