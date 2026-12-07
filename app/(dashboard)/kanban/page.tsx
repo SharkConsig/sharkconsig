@@ -1901,6 +1901,21 @@ export default function KanbanPage() {
     )
   )
 
+  // Supervisor, Administrador, Operacional e Desenvolvedor podem marcar 'Perdido' dentro da coluna 'Sem interesse'
+  const canMarkPerdidoFromSemInteresse = Boolean(
+    !isKanbanReadOnly && (
+      isAdmin ||
+      isAdminUser ||
+      isSupervisor ||
+      isOperational ||
+      isOperacionalUser ||
+      isDeveloper ||
+      isDevUser ||
+      ["supervisor", "administrador", "admin", "operacional", "desenvolvedor"].includes(userRoleNorm) ||
+      ["supervisor", "administrador", "admin", "operacional", "desenvolvedor"].includes(userFuncaoNorm)
+    )
+  )
+
   // Apenas Administrador, Desenvolvedor, Operacional e o próprio Thiago Mello Couto podem visualizar atendimentos dele
   const canViewThiagoTickets = Boolean(
     isThiagoMelloUser ||
@@ -2530,7 +2545,7 @@ export default function KanbanPage() {
   const [historicoMensagens, setHistoricoMensagens] = useState<any[]>([])
   const [isLoadingHistorico, setIsLoadingHistorico] = useState(false)
   const [resolvedConvenio, setResolvedConvenio] = useState("")
-  const [opcaoSelecionada, setOpcaoSelecionada] = useState<"Sem interação" | "Sem interesse" | "">("")
+  const [opcaoSelecionada, setOpcaoSelecionada] = useState<"Sem interação" | "Sem interesse" | "Perdido" | "">("")
   const [isSavingOpcao, setIsSavingOpcao] = useState(false)
 
   // Estados da Modal de Solicitação de Ação Especial
@@ -5806,22 +5821,28 @@ export default function KanbanPage() {
     }
   }
 
-  // Alternar opções rápidas (Sem interação / Sem interesse) com gravação direta em kanban_fichas
-  const handleToggleOpcaoAtendimento = async (opcao: "Sem interação" | "Sem interesse") => {
+  // Alternar opções rápidas (Sem interação / Sem interesse / Perdido) com gravação direta no banco
+  const handleToggleOpcaoAtendimento = async (opcao: "Sem interação" | "Sem interesse" | "Perdido") => {
     if (isKanbanReadOnly || !atendimentoModalTicket) return
-    const novaOpcao = opcaoSelecionada === opcao ? "" : opcao
+    const currentMeta = parseMetadata(atendimentoModalTicket.descricao)
+    const etapaAtual = inferKanbanStage(atendimentoModalTicket, currentMeta)
+
+    if (opcao === "Perdido") {
+      if (etapaAtual !== "SEM INTERESSE" || !canMarkPerdidoFromSemInteresse) return
+    }
+
+    const novaOpcao = opcao === "Perdido" ? "Perdido" : (opcaoSelecionada === opcao ? "" : opcao)
     const isSemInteresse = novaOpcao === "Sem interesse"
-    setOpcaoSelecionada(novaOpcao)
+    const isPerdido = novaOpcao === "Perdido"
+    setOpcaoSelecionada(isPerdido ? "" : novaOpcao)
     setIsSavingOpcao(true)
 
     try {
-      const currentMeta = parseMetadata(atendimentoModalTicket.descricao)
-      const etapaAtual = inferKanbanStage(atendimentoModalTicket, currentMeta)
-
       // Regras de movimentação automática por opção rápida:
-      // 1. 'Sem interesse' -> move para a coluna 'SEM INTERESSE'
-      // 2. 'Sem interação' em 'Em negociação' ('EM NEGOCIAÇÃO') -> move para 'EM REATIVAÇÃO'
-      // 3. 'Sem interação' em 'Em interação ou retomada' ('EM RETOMADA') -> mantém na etapa atual
+      // 1. 'Perdido' em 'Sem interesse' -> move para a coluna 'PERDIDO' com comportamento completo de Perdido
+      // 2. 'Sem interesse' -> move para a coluna 'SEM INTERESSE'
+      // 3. 'Sem interação' em 'Em negociação' ('EM NEGOCIAÇÃO') -> move para 'EM REATIVAÇÃO'
+      // 4. 'Sem interação' em 'Em interação ou retomada' ('EM RETOMADA') -> mantém na etapa atual
       const isEmNegociacao = (
         etapaAtual === "EM NEGOCIAÇÃO" || 
         atendimentoModalTicket.status === "EM NEGOCIAÇÃO" ||
@@ -5829,9 +5850,11 @@ export default function KanbanPage() {
       )
       const isMoverParaReativacao = novaOpcao === "Sem interação" && isEmNegociacao
 
-      const novaEtapa: KanbanStage | null = isSemInteresse 
-        ? "SEM INTERESSE" 
-        : (isMoverParaReativacao ? "EM REATIVAÇÃO" : null)
+      const novaEtapa: KanbanStage | null = isPerdido
+        ? "PERDIDO"
+        : (isSemInteresse 
+            ? "SEM INTERESSE" 
+            : (isMoverParaReativacao ? "EM REATIVAÇÃO" : null))
 
       const historicoAtual = Array.isArray(atendimentoModalTicket.historico_movimentacoes)
         ? atendimentoModalTicket.historico_movimentacoes
@@ -5844,16 +5867,20 @@ export default function KanbanPage() {
           etapa_anterior: etapaAtual,
           etapa_nova: novaEtapa,
           autor: perfil?.nome || "Usuário",
-          motivo: isSemInteresse 
-            ? "Opção rápida 'Sem interesse' selecionada" 
-            : "Opção rápida 'Sem interação' selecionada em Negociação"
+          motivo: isPerdido
+            ? "Opção rápida 'Perdido' selecionada na coluna Sem interesse"
+            : (isSemInteresse 
+                ? "Opção rápida 'Sem interesse' selecionada" 
+                : "Opção rápida 'Sem interação' selecionada em Negociação")
         }
       ] : historicoAtual
 
       const acaoConfig = novaEtapa ? proximasAcoesConfig.find(a => a.ativo && a.etapa_kanban === novaEtapa) : null
-      const proximaAcaoPadrao = novaEtapa === "SEM INTERESSE"
-        ? (acaoConfig?.titulo || "Cadência de Longo Prazo / Nutrição")
-        : (novaEtapa === "EM REATIVAÇÃO" ? (acaoConfig?.titulo || "Resgatar oportunidade esfriada") : (currentMeta.proxima_acao || ""))
+      const proximaAcaoPadrao = novaEtapa === "PERDIDO"
+        ? (acaoConfig?.titulo || "Atendimento Encerrado")
+        : (novaEtapa === "SEM INTERESSE"
+            ? (acaoConfig?.titulo || "Cadência de Longo Prazo / Nutrição")
+            : (novaEtapa === "EM REATIVAÇÃO" ? (acaoConfig?.titulo || "Resgatar oportunidade esfriada") : (currentMeta.proxima_acao || "")))
 
       const vencimentoCalculado = acaoConfig
         ? calcularVencimentoComSla(acaoConfig.sla_minutos, acaoConfig.apenas_dias_uteis).toISOString()
@@ -5870,43 +5897,90 @@ export default function KanbanPage() {
         } : {})
       }
 
-      const updateData: any = {
-        observacoes: novaOpcao,
-        updated_at: new Date().toISOString()
+      if (isPerdido) {
+        delete (updatedMeta as any).agendamento_data
+        delete (updatedMeta as any).agendamento_obs
+        delete (updatedMeta as any).regua_proximo_vencimento
       }
 
-      if (novaEtapa) {
-        updateData.etapa = novaEtapa
-        updateData.historico_movimentacoes = novoHistoricoMov
-        const metaParaSalvar = { ...updatedMeta }
-        delete (metaParaSalvar as any).historico_kanban
-        delete (metaParaSalvar as any).historico_movimentacoes
-        updateData.metadata = metaParaSalvar
-      }
+      const cleanObs = (atendimentoModalTicket.descricao || "")
+        .replace(/<!-- TICKET_METADATA: ([\s\S]*?) -->/g, "")
+        .trim()
+      const observacaoFinal = isPerdido
+        ? (cleanObs === "Sem interesse" ? "" : cleanObs)
+        : novaOpcao
 
-      // 1. Grava na tabela kanban_fichas na coluna observacoes e etapa se mudou de etapa
-      const { error } = await supabase
-        .from("kanban_fichas")
-        .update(updateData)
-        .eq("id", atendimentoModalTicket.id)
+      const nowIso = new Date().toISOString()
+      const isKanbanFichas = atendimentoModalTicket.source_table === "kanban_fichas" || !/^\d+$/.test(atendimentoModalTicket.id)
 
-      if (error) {
-        console.error("Erro ao atualizar kanban_fichas:", error)
-        toast.error("Erro ao registrar escolha em kanban_fichas.")
-        return
+      if (isKanbanFichas) {
+        const updateData: any = {
+          observacoes: observacaoFinal,
+          updated_at: nowIso
+        }
+
+        if (novaEtapa) {
+          updateData.etapa = novaEtapa
+          updateData.historico_movimentacoes = novoHistoricoMov
+          const metaParaSalvar = { ...updatedMeta }
+          delete (metaParaSalvar as any).historico_kanban
+          delete (metaParaSalvar as any).historico_movimentacoes
+          updateData.metadata = metaParaSalvar
+        }
+
+        if (isPerdido) {
+          updateData.motivo_perda = "Sem interesse definitivo"
+        }
+
+        const { error } = await supabase
+          .from("kanban_fichas")
+          .update(updateData)
+          .eq("id", atendimentoModalTicket.id)
+
+        if (error) {
+          console.error("Erro ao atualizar kanban_fichas:", error)
+          toast.error("Erro ao registrar escolha em kanban_fichas.")
+          return
+        }
+      } else {
+        const descChamado = stringifyWithMetadata(observacaoFinal, updatedMeta)
+        const updateChamadoData: any = {
+          descricao: descChamado,
+          updated_at: nowIso
+        }
+        if (novaEtapa) {
+          updateChamadoData.status = novaEtapa
+        }
+        const { error } = await supabase
+          .from("chamados")
+          .update(updateChamadoData)
+          .eq("id", atendimentoModalTicket.id)
+
+        if (error) {
+          console.error("Erro ao atualizar chamados:", error)
+          toast.error("Erro ao registrar escolha.")
+          return
+        }
       }
 
       // 2. Atualizar em memória e sincronizar estado do modal e do Kanban
-      const novaDescricao = stringifyWithMetadata(novaOpcao, updatedMeta)
+      const novaDescricao = stringifyWithMetadata(observacaoFinal, updatedMeta)
       atendimentoModalTicket.descricao = novaDescricao
       if (novaEtapa) {
         atendimentoModalTicket.status = novaEtapa
+        ;(atendimentoModalTicket as any).etapa = novaEtapa
         atendimentoModalTicket.historico_movimentacoes = novoHistoricoMov
+      }
+      if (isPerdido) {
+        atendimentoModalTicket.motivo_perda = "Sem interesse definitivo"
       }
 
       setAtendimentoModalTicket(prev => prev ? {
         ...prev,
         status: novaEtapa ? novaEtapa : prev.status,
+        ...(novaEtapa ? { etapa: novaEtapa } : {}),
+        ...(isPerdido ? { motivo_perda: "Sem interesse definitivo" } : {}),
+        observacoes: observacaoFinal,
         descricao: novaDescricao,
         historico_movimentacoes: novaEtapa ? novoHistoricoMov : prev.historico_movimentacoes
       } : null)
@@ -5916,6 +5990,9 @@ export default function KanbanPage() {
           return {
             ...t,
             status: novaEtapa ? novaEtapa : t.status,
+            ...(novaEtapa ? { etapa: novaEtapa } : {}),
+            ...(isPerdido ? { motivo_perda: "Sem interesse definitivo" } : {}),
+            observacoes: observacaoFinal,
             descricao: novaDescricao,
             historico_movimentacoes: novaEtapa ? novoHistoricoMov : t.historico_movimentacoes
           }
@@ -5933,16 +6010,20 @@ export default function KanbanPage() {
             user_nome: perfil?.nome || "Colaborador",
             user_role: perfil?.role || "Corretor",
             user_avatar: perfil?.avatar_url || null,
-            content: isSemInteresse
-              ? `📌 Registrado: Sem interesse (Cartão movido automaticamente para a coluna SEM INTERESSE)`
-              : (isMoverParaReativacao
-                  ? `📌 Registrado: Sem interação (Cartão movido automaticamente para a coluna EM REATIVAÇÃO)`
-                  : `📌 Registrado: ${novaOpcao}`),
-            action: (isSemInteresse || isMoverParaReativacao) ? "etapa_kanban_change" : "registro_opcao"
+            content: isPerdido
+              ? `📌 Registrado: Perdido (Cartão movido automaticamente para a coluna PERDIDO)`
+              : (isSemInteresse
+                  ? `📌 Registrado: Sem interesse (Cartão movido automaticamente para a coluna SEM INTERESSE)`
+                  : (isMoverParaReativacao
+                      ? `📌 Registrado: Sem interação (Cartão movido automaticamente para a coluna EM REATIVAÇÃO)`
+                      : `📌 Registrado: ${novaOpcao}`)),
+            action: (isPerdido || isSemInteresse || isMoverParaReativacao) ? "etapa_kanban_change" : "registro_opcao"
           })
           loadHistoricoChamado(atendimentoModalTicket.id)
         }
-        if (isSemInteresse) {
+        if (isPerdido) {
+          toast.success('Cartão movido automaticamente para a coluna "PERDIDO"!')
+        } else if (isSemInteresse) {
           toast.success('Cartão movido automaticamente para a coluna "SEM INTERESSE"!')
         } else if (isMoverParaReativacao) {
           toast.success('Cartão movido automaticamente para a coluna "EM REATIVAÇÃO"!')
@@ -9818,7 +9899,7 @@ export default function KanbanPage() {
 
                   <div className="flex flex-wrap items-center justify-between gap-3 mt-2 pb-4">
                     {!isKanbanReadOnly ? (
-                    <div className="flex items-center gap-5">
+                    <div className="flex flex-wrap items-center gap-5">
                       {/* Opção 'Sem interação': fica oculta quando a seção dos RTs estiver ativa em 'Em interação ou retomada' ou a dos REs em 'Em reativação' */}
                       {!(
                         modalCadencia && (
@@ -9850,6 +9931,19 @@ export default function KanbanPage() {
                         />
                         <span>Sem interesse</span>
                       </label>
+
+                      {modalStage === "SEM INTERESSE" && canMarkPerdidoFromSemInteresse && (
+                        <label className="flex items-center gap-2 text-xs font-semibold text-rose-700 cursor-pointer select-none hover:text-rose-900 transition-colors">
+                          <input
+                            type="checkbox"
+                            checked={opcaoSelecionada === "Perdido"}
+                            onChange={() => handleToggleOpcaoAtendimento("Perdido")}
+                            disabled={isSavingOpcao}
+                            className="w-4 h-4 rounded border-rose-300 text-rose-600 focus:ring-rose-500 cursor-pointer accent-rose-600"
+                          />
+                          <span>Perdido</span>
+                        </label>
+                      )}
                     </div>
                     ) : <div />}
 
