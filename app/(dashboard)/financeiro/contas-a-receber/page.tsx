@@ -133,6 +133,7 @@ const safeFloat = (val: unknown): number => {
 interface FinanceMetadata {
   received?: boolean
   receivedDate?: string
+  estornadoDate?: string
   paymentStatus?: "A_RECEBER" | "RECEBIDO" | "ESTORNADO"
   pjPaid?: boolean
   pjPaidDate?: string
@@ -461,6 +462,7 @@ export default function ContasAReceberPage() {
   const [paymentStatuses, setPaymentStatuses] = useState<Record<string, "A_RECEBER" | "RECEBIDO" | "ESTORNADO">>({})
   const [receivedProposalIds, setReceivedProposalIds] = useState<Record<string, boolean>>({})
   const [receivedProposalDates, setReceivedProposalDates] = useState<Record<string, string>>({})
+  const [estornadoProposalDates, setEstornadoProposalDates] = useState<Record<string, string>>({})
   const [pjPaidProposalIds, setPjPaidProposalIds] = useState<Record<string, boolean>>({})
   const [customCommissionPercents, setCustomCommissionPercents] = useState<Record<string, number>>({})
   const [customPjCommissionValues, setCustomPjCommissionValues] = useState<Record<string, number>>({})
@@ -700,7 +702,10 @@ export default function ContasAReceberPage() {
     const { notes, metadata } = parseProposalNotesAndMetadata(currentObs)
 
     const isNowReceived = newStatus === "RECEBIDO"
-    const receivedDate = isNowReceived ? new Date().toISOString() : (newStatus === "A_RECEBER" ? undefined : metadata.receivedDate)
+    const isNowEstornado = newStatus === "ESTORNADO"
+    const nowIso = new Date().toISOString()
+    const receivedDate = isNowReceived ? nowIso : (newStatus === "A_RECEBER" ? undefined : metadata.receivedDate)
+    const estornadoDate = isNowEstornado ? nowIso : undefined
 
     // 1. Update UI state immediately
     setPaymentStatuses(prev => ({ ...prev, [idLead]: newStatus }))
@@ -709,6 +714,15 @@ export default function ContasAReceberPage() {
       setReceivedProposalDates(prev => ({ ...prev, [idLead]: receivedDate! }))
     } else if (newStatus === "A_RECEBER") {
       setReceivedProposalDates(prev => {
+        const updated = { ...prev }
+        delete updated[idLead]
+        return updated
+      })
+    }
+    if (isNowEstornado) {
+      setEstornadoProposalDates(prev => ({ ...prev, [idLead]: estornadoDate! }))
+    } else {
+      setEstornadoProposalDates(prev => {
         const updated = { ...prev }
         delete updated[idLead]
         return updated
@@ -731,41 +745,53 @@ export default function ContasAReceberPage() {
       const parsedDates = storedDates ? JSON.parse(storedDates) : {}
       if (isNowReceived) {
         parsedDates[idLead] = receivedDate
-      } else {
+      } else if (newStatus === "A_RECEBER") {
         delete parsedDates[idLead]
       }
       window.localStorage.setItem("receber_pago_dates", JSON.stringify(parsedDates))
+
+      const storedEstDates = window.localStorage.getItem("receber_estornado_dates")
+      const parsedEstDates = storedEstDates ? JSON.parse(storedEstDates) : {}
+      if (isNowEstornado) {
+        parsedEstDates[idLead] = estornadoDate
+      } else {
+        delete parsedEstDates[idLead]
+      }
+      window.localStorage.setItem("receber_estornado_dates", JSON.stringify(parsedEstDates))
     }
 
     // 3. Persist to database inside `observacoes` of the proposal
     try {
       let updatePayload: Record<string, unknown> = {}
 
-      if (newStatus === "ESTORNADO") {
+      if (isNowEstornado) {
         const newMetadata: FinanceMetadata = {
           ...metadata,
           received: false,
+          receivedDate: metadata.receivedDate,
+          estornadoDate,
           paymentStatus: "ESTORNADO"
         }
         const newObs = buildProposalNotesAndMetadata(notes, newMetadata)
 
         updatePayload = {
           observacoes: newObs,
-          updated_at: new Date().toISOString()
+          updated_at: nowIso
         }
       } else {
-        const newMetadata: FinanceMetadata = {
+        const cleanMetadata: FinanceMetadata = {
           ...metadata,
           received: isNowReceived,
           receivedDate: receivedDate,
           paymentStatus: newStatus
         }
-        const newObs = buildProposalNotesAndMetadata(notes, newMetadata)
+        delete cleanMetadata.estornadoDate
+        const newObs = buildProposalNotesAndMetadata(notes, cleanMetadata)
 
         updatePayload = {
           status: proposal.status,
           observacoes: newObs,
-          updated_at: new Date().toISOString()
+          updated_at: nowIso
         }
       }
 
@@ -781,11 +807,12 @@ export default function ContasAReceberPage() {
         setProposals(prev => prev.map(p => p.id_lead === idLead ? {
           ...p,
           status: (updatePayload.status as string) || p.status,
-          observacoes: (updatePayload.observacoes as string) || p.observacoes
+          observacoes: (updatePayload.observacoes as string) || p.observacoes,
+          updated_at: nowIso
         } : p))
 
-        if (newStatus === "ESTORNADO") {
-          toast.success("Pagamento estornado! Proposta alterada para CANCELADO.")
+        if (isNowEstornado) {
+          toast.success("Pagamento marcado como ESTORNADO na data de hoje!")
         } else if (newStatus === "RECEBIDO") {
           toast.success("Marcado como RECEBIDO!")
         } else {
@@ -1874,6 +1901,7 @@ export default function ContasAReceberPage() {
       // Read localStorage directly to ensure we have the absolute latest and correct data for sync
       let localReceivedIds: Record<string, boolean> = {}
       let localReceivedDates: Record<string, string> = {}
+      let localEstornadoDates: Record<string, string> = {}
       let localPaymentStatuses: Record<string, "A_RECEBER" | "RECEBIDO" | "ESTORNADO"> = {}
       let localPjPaidIds: Record<string, boolean> = {}
       if (typeof window !== "undefined") {
@@ -1882,6 +1910,8 @@ export default function ContasAReceberPage() {
           if (stored) localReceivedIds = JSON.parse(stored)
           const storedDates = window.localStorage.getItem("receber_pago_dates")
           if (storedDates) localReceivedDates = JSON.parse(storedDates)
+          const storedEstDates = window.localStorage.getItem("receber_estornado_dates")
+          if (storedEstDates) localEstornadoDates = JSON.parse(storedEstDates)
           const storedPS = window.localStorage.getItem("receber_payment_statuses")
           if (storedPS) localPaymentStatuses = JSON.parse(storedPS)
           const storedPjPaid = window.localStorage.getItem("receber_pj_paid_ids")
@@ -1910,6 +1940,7 @@ export default function ContasAReceberPage() {
       const finalPaymentStatuses: Record<string, "A_RECEBER" | "RECEBIDO" | "ESTORNADO"> = {}
       const finalReceivedIds: Record<string, boolean> = {}
       const finalReceivedDates: Record<string, string> = {}
+      const finalEstornadoDates: Record<string, string> = {}
       const finalPjPaidIds: Record<string, boolean> = {}
 
       const formattedData = (data || [])
@@ -1963,6 +1994,15 @@ export default function ContasAReceberPage() {
             finalReceivedDates[p.id_lead] = localReceivedDates[p.id_lead]
           }
 
+          if (effectiveStatus === "ESTORNADO") {
+            finalEstornadoDates[p.id_lead] =
+              metadata.estornadoDate ||
+              localEstornadoDates[p.id_lead] ||
+              p.updated_at ||
+              p.data_pago_cliente ||
+              p.created_at
+          }
+
           if (!metadata.paymentStatus && metadata.received === undefined) {
             const isLocalReceived = !!localReceivedIds[p.id_lead]
             if (isLocalReceived) {
@@ -2001,6 +2041,7 @@ export default function ContasAReceberPage() {
       setPaymentStatuses(finalPaymentStatuses)
       setReceivedProposalIds(finalReceivedIds)
       setReceivedProposalDates(finalReceivedDates)
+      setEstornadoProposalDates(finalEstornadoDates)
       setPjPaidProposalIds(finalPjPaidIds)
 
       const initialCustomComPercents: Record<string, number> = {}
@@ -2206,6 +2247,7 @@ export default function ContasAReceberPage() {
     const matchesSearch = 
       (proposal.id_lead?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
       (proposal.ade?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
+      (proposal.numero_contrato?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
       (proposal.nome_cliente?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
       (proposal.cliente_cpf?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
       (cleanSearch !== "" && cleanCpf.includes(cleanSearch)) ||
@@ -2226,12 +2268,17 @@ export default function ContasAReceberPage() {
     const matchesDate = (() => {
       if (!startDate && !endDate) return true
       
+      const currentPaymentStatus = getPaymentStatus(proposal.id_lead)
       const isReceived = !!receivedProposalIds[proposal.id_lead]
       const receivedDate = receivedProposalDates[proposal.id_lead]
+      const estornadoDate = estornadoProposalDates[proposal.id_lead]
       
-      const compareDate = (isReceived && receivedDate)
-        ? receivedDate
-        : (proposal.data_pago_cliente || proposal.updated_at || proposal.created_at)
+      const compareDate =
+        currentPaymentStatus === "ESTORNADO"
+          ? (estornadoDate || proposal.updated_at || proposal.data_pago_cliente || proposal.created_at)
+          : (isReceived && receivedDate)
+            ? receivedDate
+            : (proposal.data_pago_cliente || proposal.updated_at || proposal.created_at)
 
       if (!compareDate) return true
       
@@ -3497,13 +3544,31 @@ export default function ContasAReceberPage() {
                             )}
                           </td>
                           <td className="px-4 py-4 text-[11px] font-medium text-slate-500 whitespace-nowrap">
-                            {proposal.data_pago_cliente ? (
-                              format(new Date(proposal.data_pago_cliente), "dd/MM/yyyy HH:mm")
-                            ) : proposal.updated_at ? (
-                              format(new Date(proposal.updated_at), "dd/MM/yyyy HH:mm")
-                            ) : (
-                              format(new Date(proposal.created_at), "dd/MM/yyyy")
-                            )}
+                            {(() => {
+                              const isEstornado = getPaymentStatus(proposal.id_lead) === "ESTORNADO"
+                              const estDate = estornadoProposalDates[proposal.id_lead] || proposal.updated_at
+                              if (isEstornado && estDate) {
+                                return (
+                                  <div className="flex flex-col leading-tight">
+                                    <span className="text-amber-700 font-bold" title="Data de lançamento do estorno">
+                                      {format(new Date(estDate), "dd/MM/yyyy HH:mm")}
+                                    </span>
+                                    {proposal.data_pago_cliente && (
+                                      <span className="text-[10px] text-slate-400">
+                                        Pago: {format(new Date(proposal.data_pago_cliente), "dd/MM/yyyy")}
+                                      </span>
+                                    )}
+                                  </div>
+                                )
+                              }
+                              return proposal.data_pago_cliente ? (
+                                format(new Date(proposal.data_pago_cliente), "dd/MM/yyyy HH:mm")
+                              ) : proposal.updated_at ? (
+                                format(new Date(proposal.updated_at), "dd/MM/yyyy HH:mm")
+                              ) : (
+                                format(new Date(proposal.created_at), "dd/MM/yyyy")
+                              )
+                            })()}
                           </td>
                           <td className="px-5 py-4 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             {(() => {

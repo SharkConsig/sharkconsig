@@ -186,6 +186,7 @@ const STORAGE_KEYS = {
   RECEBER_STATUSES: "receber_payment_statuses",
   RECEBER_PAID_IDS: "receber_pago_status_ids",
   RECEBER_PAID_DATES: "receber_pago_dates",
+  RECEBER_ESTORNADO_DATES: "receber_estornado_dates",
   RECEBER_CUSTOM_PERCENTS: "receber_custom_commission_percents",
   PJ_RECORDS_CACHE: "historico_pagamentos_pj_records"
 }
@@ -313,6 +314,7 @@ function formatShortDate(ymd: string): string {
 function parseFinanceMetadata(observacoes?: string): {
   received?: boolean
   receivedDate?: string
+  estornadoDate?: string
   paymentStatus?: "A_RECEBER" | "RECEBIDO" | "ESTORNADO"
 } {
   if (!observacoes) return {}
@@ -364,6 +366,7 @@ export default function FluxoDeCaixaPage() {
   const [receberLocalStatuses, setReceberLocalStatuses] = useState<Record<string, "A_RECEBER" | "RECEBIDO" | "ESTORNADO">>({})
   const [receberLocalPaidIds, setReceberLocalPaidIds] = useState<Record<string, boolean>>({})
   const [receberLocalPaidDates, setReceberLocalPaidDates] = useState<Record<string, string>>({})
+  const [receberLocalEstornadoDates, setReceberLocalEstornadoDates] = useState<Record<string, string>>({})
   const [receberCustomPercents, setReceberCustomPercents] = useState<Record<string, number>>({})
 
   // Track whether optional Supabase tables exist to avoid repeated failed calls
@@ -476,6 +479,9 @@ export default function FluxoDeCaixaPage() {
 
       const rawPaidDates = localStorage.getItem(STORAGE_KEYS.RECEBER_PAID_DATES)
       if (rawPaidDates) setReceberLocalPaidDates(JSON.parse(rawPaidDates))
+
+      const rawEstornadoDates = localStorage.getItem(STORAGE_KEYS.RECEBER_ESTORNADO_DATES)
+      if (rawEstornadoDates) setReceberLocalEstornadoDates(JSON.parse(rawEstornadoDates))
 
       const rawPercents = localStorage.getItem(STORAGE_KEYS.RECEBER_CUSTOM_PERCENTS)
       if (rawPercents) setReceberCustomPercents(JSON.parse(rawPercents))
@@ -829,18 +835,65 @@ export default function FluxoDeCaixaPage() {
         receberLocalStatuses[p.id_lead] ||
         (receberLocalPaidIds[p.id_lead] ? "RECEBIDO" : "A_RECEBER")
 
-      if (paymentStatus === "ESTORNADO") return
-
       const commissionVal = getProposalCommissionValue(p)
       if (commissionVal <= 0) return
+
+      const uid = `rec-${p.id_lead}`
+      const linkedAcc = accountLinks[uid] !== undefined ? accountLinks[uid] : defaultRecebimentoAccountId
+
+      if (paymentStatus === "ESTORNADO") {
+        const entradaOriginalRaw =
+          meta.receivedDate || receberLocalPaidDates[p.id_lead] || p.data_pago_cliente
+        if (entradaOriginalRaw) {
+          entries.push({
+            uid,
+            sourceId: p.id_lead,
+            source: "CONTAS_RECEBER",
+            direction: "ENTRADA",
+            date: toYMD(entradaOriginalRaw),
+            title: p.nome_cliente || "Cliente sem nome",
+            subtitle: `${p.banco || "Banco"} • ${p.convenio || "Convênio"} • Lead #${p.id_lead} (Estornado depois)`,
+            category: "Comissão Bancária",
+            amount: commissionVal,
+            status: "REALIZADO",
+            rawStatusLabel: "Recebido (Estornado)",
+            accountId: linkedAcc,
+            sourceRef: "/financeiro/contas-a-receber"
+          })
+        }
+
+        const estornoDateStr = toYMD(
+          meta.estornadoDate ||
+            receberLocalEstornadoDates[p.id_lead] ||
+            p.updated_at ||
+            p.data_pago_cliente ||
+            p.created_at
+        )
+        const estUid = `est-${p.id_lead}`
+        const linkedEstAcc = accountLinks[estUid] !== undefined ? accountLinks[estUid] : linkedAcc
+
+        entries.push({
+          uid: estUid,
+          sourceId: p.id_lead,
+          source: "CONTAS_RECEBER",
+          direction: "SAIDA",
+          date: estornoDateStr,
+          title: `Estorno — ${p.nome_cliente || "Cliente sem nome"}`,
+          subtitle: `${p.banco || "Banco"} • ${p.convenio || "Convênio"} • Lead #${p.id_lead}`,
+          category: "Estorno de Comissão",
+          amount: commissionVal,
+          status: "REALIZADO",
+          rawStatusLabel: "Estornado",
+          accountId: linkedEstAcc,
+          sourceRef: "/financeiro/contas-a-receber"
+        })
+        return
+      }
 
       const dateStr =
         paymentStatus === "RECEBIDO"
           ? toYMD(meta.receivedDate || receberLocalPaidDates[p.id_lead] || p.data_pago_cliente || p.updated_at || p.created_at)
           : toYMD(p.data_pago_cliente || p.updated_at || p.created_at)
-
-      const uid = `rec-${p.id_lead}`
-      const linkedAcc = accountLinks[uid] !== undefined ? accountLinks[uid] : defaultRecebimentoAccountId
 
       entries.push({
         uid,
@@ -976,6 +1029,7 @@ export default function FluxoDeCaixaPage() {
     receberLocalStatuses,
     receberLocalPaidIds,
     receberLocalPaidDates,
+    receberLocalEstornadoDates,
     defaultRecebimentoAccountId,
     defaultPagamentoAccountId,
     getProposalCommissionValue
