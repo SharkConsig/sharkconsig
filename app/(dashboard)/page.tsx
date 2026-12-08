@@ -1640,6 +1640,12 @@ export default function DashboardPage() {
             isPaidInRange = effectivePaymentDate >= startOfMonth
           }
 
+          let isCreatedInRange = true
+          if (customStart || customEnd) {
+            if (customStart && createdDate < customStart) isCreatedInRange = false
+            if (customEnd && createdDate > customEnd) isCreatedInRange = false
+          }
+
           const isTodayCreated = createdDate >= targetDayStart && createdDate <= targetDayEnd
           const isThisWeekCreated = createdDate >= targetWeekStart && createdDate <= targetWeekEnd
           const isThisMonthCreated = createdDate >= targetMonthStart && createdDate <= targetMonthEnd
@@ -1786,7 +1792,7 @@ export default function DashboardPage() {
             })
           }
 
-          if (isEffectiveInProcess) {
+          if (isEffectiveInProcess && isCreatedInRange) {
             beneficiaryIds.forEach((bId) => {
               if ((isUserSupervisor || isUserMonitoramento) && !countsForTeam) return
               const bUser = allUsers.find((u: User) => u.id === bId)
@@ -1825,7 +1831,7 @@ export default function DashboardPage() {
             opInProcessCountCalc += 1
           }
 
-          if (isTodayCreated && !isCancelled && !isRetroactivePayment) {
+          if (isTodayCreated && !isCancelled && !isRetroactivePayment && isCreatedInRange) {
             beneficiaryIds.forEach((bId) => {
               if ((isUserSupervisor || isUserMonitoramento) && !countsForTeam) return
               const bUser = allUsers.find((u: User) => u.id === bId)
@@ -1889,11 +1895,11 @@ export default function DashboardPage() {
                 est.totalPaid += valForEst
                 est.countPaid += 1
               }
-              if (isEffectiveInProcess) {
+              if (isEffectiveInProcess && isCreatedInRange) {
                 est.totalInProcess += valForEst
                 est.countInProcess += 1
               }
-              if (isTodayCreated && !isCancelled && !isRetroactivePayment) {
+              if (isTodayCreated && !isCancelled && !isRetroactivePayment && isCreatedInRange) {
                 est.totalToday += valForEst
                 est.countToday += 1
               }
@@ -1907,11 +1913,11 @@ export default function DashboardPage() {
                 prop.totalPaid += valForProp
                 prop.countPaid += 1
               }
-              if (isEffectiveInProcess) {
+              if (isEffectiveInProcess && isCreatedInRange) {
                 prop.totalInProcess += valForProp
                 prop.countInProcess += 1
               }
-              if (isTodayCreated && !isCancelled && !isRetroactivePayment) {
+              if (isTodayCreated && !isCancelled && !isRetroactivePayment && isCreatedInRange) {
                 prop.totalToday += valForProp
                 prop.countToday += 1
               }

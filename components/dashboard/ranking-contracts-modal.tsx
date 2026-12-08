@@ -364,13 +364,14 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
             const isRetroactivePayment = isPaid && (effectivePaymentDate < startOfMonth)
             const isTodayCreated = createdDate >= targetDayStart && createdDate <= targetDayEnd
             const isDigitadaHoje = isTodayCreated && !isCancelled && !isRetroactivePayment && !isPaid
+            const isCreatedInRange = createdDate >= rangeStart && createdDate <= rangeEnd
 
             if (params.category === "paid") {
               if (!(isPaid && (effectivePaymentDate >= rangeStart && effectivePaymentDate <= rangeEnd))) return false
             } else if (params.category === "in_process") {
-              if (!(isInProcess || isDigitadaHoje)) return false
+              if (!((isInProcess || isDigitadaHoje) && isCreatedInRange)) return false
             } else if (params.category === "today") {
-              if (!(isTodayCreated && !isCancelled && !isRetroactivePayment)) return false
+              if (!(isTodayCreated && !isCancelled && !isRetroactivePayment && isCreatedInRange)) return false
             }
 
             if (cleanId && cleanId !== "ESTAGIL_AND_PJ") {

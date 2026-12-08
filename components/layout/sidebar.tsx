@@ -33,7 +33,8 @@ import {
   Target,
   Globe,
   Megaphone,
-  UserPlus
+  UserPlus,
+  Wallet
 } from "lucide-react"
 import { useSidebar } from "@/context/sidebar-context"
 
@@ -253,6 +254,12 @@ const allMenuItems = [
   {
     title: "FINANCEIRO",
     items: [
+      { 
+        name: "FLUXO DE CAIXA", 
+        href: "/financeiro/fluxo-de-caixa", 
+        icon: Wallet, 
+        roles: ["Administrador", "Desenvolvedor"] 
+      },
       { 
         name: "CONTAS A PAGAR", 
         href: "/financeiro/contas-a-pagar", 
