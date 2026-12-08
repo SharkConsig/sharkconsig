@@ -94,10 +94,16 @@ export default function PerfilCandidatosPage() {
   const [abaAtiva, setAbaAtiva] = useState<"lista" | "analise">("lista")
   const [candidatoSelecionadoId, setCandidatoSelecionadoId] = useState<string>("")
 
+  const pendingVistoRef = useRef<Map<string, boolean>>(new Map())
+
   const alternarVisto = async (candidato: CandidatoItem, novoVisto: boolean) => {
     if (!candidato) return
     const id = candidato.id
     const token = candidato.token_acesso
+    const candKey = id || token
+    if (candKey) {
+      pendingVistoRef.current.set(candKey, novoVisto)
+    }
 
     // Atualização otimista no estado local
     setCandidatos((prev) => {
@@ -125,6 +131,10 @@ export default function PerfilCandidatosPage() {
       })
     } catch (err) {
       console.error("Erro ao registrar status visto no banco:", err)
+    } finally {
+      if (candKey && pendingVistoRef.current.get(candKey) === novoVisto) {
+        pendingVistoRef.current.delete(candKey)
+      }
     }
   }
 
@@ -279,15 +289,18 @@ export default function PerfilCandidatosPage() {
             }
           }
           const mesclado = data.candidatos.map((novo: CandidatoItem) => {
+            const key = novo.id || novo.token_acesso
+            const pendingVisto = key ? pendingVistoRef.current.get(key) : undefined
             const existente = (novo.id && detalhesPorChave.get(novo.id)) || detalhesPorChave.get(novo.token_acesso)
             if (existente) {
               return {
                 ...novo,
                 respostas: existente.respostas,
-                perfilCalculado: existente.perfilCalculado
+                perfilCalculado: existente.perfilCalculado,
+                ...(pendingVisto !== undefined ? { perfil_visto: pendingVisto } : {})
               }
             }
-            return novo
+            return pendingVisto !== undefined ? { ...novo, perfil_visto: pendingVisto } : novo
           })
           salvarCacheLeveCandidatos(mesclado)
           return mesclado
@@ -453,7 +466,7 @@ export default function PerfilCandidatosPage() {
   // Candidato atualmente inspecionado
   const candidatoAtivo = candidatos.find(
     c => (c.id && c.id === candidatoSelecionadoId) || c.token_acesso === candidatoSelecionadoId
-  ) || candidatos.find(c => c.status === "concluido") || null
+  ) || candidatosFiltrados.find(c => c.status === "concluido") || (filtroStatus === "nao_vistos" ? null : candidatos.find(c => c.status === "concluido")) || null
 
   const perfilAtivo = candidatoAtivo?.perfilCalculado || null
 
@@ -478,13 +491,19 @@ export default function PerfilCandidatosPage() {
       .then(data => {
         if (cancelado || !data?.success || !data?.candidato) return
         const detalhe = data.candidato as CandidatoItem
+        const key = detalhe.id || detalhe.token_acesso
         setCandidatos(prev =>
           prev.map(item => {
             if (
               (detalhe.id && item.id === detalhe.id) ||
               (detalhe.token_acesso && item.token_acesso === detalhe.token_acesso)
             ) {
-              return { ...item, ...detalhe }
+              const pendingVisto = key ? pendingVistoRef.current.get(key) : undefined
+              return {
+                ...item,
+                ...detalhe,
+                ...(pendingVisto !== undefined ? { perfil_visto: pendingVisto } : {})
+              }
             }
             return item
           })
@@ -557,6 +576,13 @@ export default function PerfilCandidatosPage() {
               </button>
               <button
                 onClick={() => {
+                  const selecionadoNaLista = candidatosFiltrados.some(
+                    c => c.status === "concluido" && ((c.id && c.id === candidatoSelecionadoId) || c.token_acesso === candidatoSelecionadoId)
+                  )
+                  if (!selecionadoNaLista) {
+                    const primeiroFiltrado = candidatosFiltrados.find(c => c.status === "concluido")
+                    setCandidatoSelecionadoId(primeiroFiltrado ? (primeiroFiltrado.id || primeiroFiltrado.token_acesso) : "")
+                  }
                   setAbaAtiva("analise")
                   window.scrollTo({ top: 0, left: 0, behavior: "instant" })
                   if (typeof document !== "undefined") {
@@ -728,7 +754,11 @@ export default function PerfilCandidatosPage() {
                 </div>
 
                 <button
-                  onClick={() => setFiltroStatus("nao_vistos")}
+                  onClick={() => {
+                    setFiltroStatus("nao_vistos")
+                    const primeiroNaoVisto = candidatosNoPeriodo.find(c => c.status === "concluido" && !c.perfil_visto)
+                    setCandidatoSelecionadoId(primeiroNaoVisto ? (primeiroNaoVisto.id || primeiroNaoVisto.token_acesso) : "")
+                  }}
                   className={cn(
                     "px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer",
                     filtroStatus === "nao_vistos"
@@ -961,9 +991,6 @@ export default function PerfilCandidatosPage() {
                             <div className="flex items-center gap-1.5">
                               <button
                                 onClick={() => {
-                                  if (!jaVisto) {
-                                    alternarVisto(c, true)
-                                  }
                                   setCandidatoSelecionadoId(candKey)
                                   setAbaAtiva("analise")
                                   window.scrollTo({ top: 0, left: 0, behavior: "instant" })
@@ -1114,15 +1141,25 @@ export default function PerfilCandidatosPage() {
                       <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-[#0F172B] text-white">
                         Arquétipo de Operação Identificado
                       </span>
-                      {candidatoAtivo.perfil_visto && (
+                      {candidatoAtivo.perfil_visto ? (
                         <button
                           type="button"
                           onClick={() => alternarVisto(candidatoAtivo, false)}
                           className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer"
-                          title="Clique para desfazer / desmarcar 'Já Visto' deste candidato"
+                          title="Clique para desmarcar 'Já Visto' e retornar este candidato para 'Não Vistos'"
                         >
                           <Undo2 className="w-3 h-3" />
                           <span>Desmarcar 'Já Visto'</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => alternarVisto(candidatoAtivo, true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition-colors cursor-pointer"
+                          title="Clique para marcar 'Já Visto' e mover este candidato para 'Já Vistos'"
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>Marcar 'Já Visto'</span>
                         </button>
                       )}
                     </div>

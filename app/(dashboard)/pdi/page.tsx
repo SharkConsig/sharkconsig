@@ -84,6 +84,7 @@ export interface PDIFeedback {
   pontosMelhoria: string
   combinados: string
   dataRetorno: string
+  alinhamento?: string
   anexos?: PDIAttachment[]
 }
 
@@ -141,7 +142,10 @@ export interface PDIData {
   // 3. Histórico de Feedbacks
   feedbacks: PDIFeedback[]
 
-  // 4. Comportamentos a Desenvolver
+  // 4. Histórico de Alinhamentos
+  alinhamentos?: PDIFeedback[]
+
+  // 5. Comportamentos a Desenvolver
   comportamentos: PDIComportamento[]
 
   // 5. Plano de Ação & Registro Semanal
@@ -218,6 +222,41 @@ export function isPJCollaborator(regime?: string, role?: string, cnpj?: string, 
   return false
 }
 
+function normalizeTextPDI(val?: string | null): string {
+  return (val || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+}
+
+export function isExcludedFromPDI(nome?: string | null, funcao?: string | null): boolean {
+  const n = normalizeTextPDI(nome)
+  const f = normalizeTextPDI(funcao)
+
+  if (
+    n === "sergio" ||
+    n.includes("robson ramos") ||
+    n.includes("larissa ramos") ||
+    n.includes("isadora meira marques")
+  ) {
+    return true
+  }
+
+  if (
+    f.includes("servicos gerais") ||
+    f === "ceo" ||
+    f.includes("diretora financeira") ||
+    f.includes("diretor financeiro") ||
+    f === "rh" ||
+    f.includes("recursos humanos")
+  ) {
+    return true
+  }
+
+  return false
+}
+
 export function isActiveCollaborator(status?: string, dataDemissao?: string | null): boolean {
   if (dataDemissao && dataDemissao.trim().length > 0) return false
   const s = (status || "Ativo").toLowerCase().trim()
@@ -247,6 +286,7 @@ function createBlankPDIData(colab?: Partial<CollaboratorBasic>): PDIData {
     competenciasNovas: [],
 
     feedbacks: [],
+    alinhamentos: [],
     comportamentos: [],
     acoes: [],
 
@@ -670,6 +710,7 @@ export default function PDIPage() {
   const [previewPhoto, setPreviewPhoto] = useState<{ url: string; name: string } | null>(null)
   const [previewAttachment, setPreviewAttachment] = useState<PDIAttachment | null>(null)
   const [showAddFeedbackModal, setShowAddFeedbackModal] = useState(false)
+  const [feedbackModalMode, setFeedbackModalMode] = useState<"feedback" | "alinhamento">("feedback")
   const [newFeedbackData, setNewFeedbackData] = useState<Partial<PDIFeedback>>({
     data: new Date().toISOString().split("T")[0],
     responsavel: "",
@@ -679,9 +720,10 @@ export default function PDIPage() {
     pontosMelhoria: "",
     combinados: "",
     dataRetorno: "",
+    alinhamento: "",
     anexos: []
   })
-  const [feedbackParaExcluir, setFeedbackParaExcluir] = useState<{ feedback: PDIFeedback; index: number } | null>(null)
+  const [feedbackParaExcluir, setFeedbackParaExcluir] = useState<{ feedback: PDIFeedback; index: number; targetList?: "feedbacks" | "alinhamentos" } | null>(null)
   const [isDeletingFeedback, setIsDeletingFeedback] = useState(false)
   const [editingFeedbackIndex, setEditingFeedbackIndex] = useState<number | null>(null)
 
@@ -780,19 +822,55 @@ export default function PDIPage() {
           .select("id, nome, funcao, regime_contratacao, preferencia_incentivos, cnpj, local_trabalho, email, telefone, data_admissao, data_demissao, status, usuario_id")
           .order("nome", { ascending: true })
 
-        // Buscar mapeamento de avatares de perfis (mesma fonte usada no cabeçalho)
+        // Buscar mapeamento de avatares e status de perfis (mesma fonte usada no cabeçalho e em Usuários)
         const avatarsMap: Record<string, string> = {}
+        const perfisComAvatar: Array<{
+          nomeNorm: string
+          usernameNorm: string
+          firstToken: string
+          tokens: string[]
+          avatarUrl: string
+        }> = []
+        const inactivePerfilIds = new Set<string>()
+        const inactivePerfilEmails = new Set<string>()
+        const inactivePerfilNames = new Set<string>()
+        const extractSignificantTokens = (txt: string) =>
+          txt
+            .split(/\s+/)
+            .filter((t) => t.length >= 3 && !["da", "de", "do", "das", "dos"].includes(t))
+
         try {
           const { data: perfisList } = await supabase
             .from("perfis")
-            .select("id, nome, email, avatar_url, username")
+            .select("id, nome, email, avatar_url, username, status")
           if (perfisList && Array.isArray(perfisList)) {
             perfisList.forEach((p: any) => {
               if (p.avatar_url) {
                 if (p.id) avatarsMap[p.id] = p.avatar_url
                 if (p.email) avatarsMap[p.email.toLowerCase().trim()] = p.avatar_url
-                if (p.nome) avatarsMap[p.nome.toLowerCase().trim()] = p.avatar_url
-                if (p.username) avatarsMap[p.username.toLowerCase().trim()] = p.avatar_url
+                if (p.nome) {
+                  avatarsMap[p.nome.toLowerCase().trim()] = p.avatar_url
+                  avatarsMap[normalizeTextPDI(p.nome)] = p.avatar_url
+                }
+                if (p.username) {
+                  avatarsMap[p.username.toLowerCase().trim()] = p.avatar_url
+                  avatarsMap[normalizeTextPDI(p.username)] = p.avatar_url
+                }
+                const nomeNorm = normalizeTextPDI(p.nome)
+                const usernameNorm = normalizeTextPDI(p.username)
+                const tokens = extractSignificantTokens(nomeNorm)
+                perfisComAvatar.push({
+                  nomeNorm,
+                  usernameNorm,
+                  firstToken: tokens[0] || usernameNorm || "",
+                  tokens,
+                  avatarUrl: p.avatar_url
+                })
+              }
+              if (String(p.status || "").toUpperCase().trim() === "INATIVO") {
+                if (p.id) inactivePerfilIds.add(String(p.id))
+                if (p.email) inactivePerfilEmails.add(p.email.toLowerCase().trim())
+                if (p.nome) inactivePerfilNames.add(normalizeTextPDI(p.nome))
               }
             })
           }
@@ -800,14 +878,50 @@ export default function PDIPage() {
           // ignore
         }
 
+        const resolvePerfilAvatar = (nomeRaw?: string | null): string | undefined => {
+          const nomeNorm = normalizeTextPDI(nomeRaw)
+          if (!nomeNorm) return undefined
+          if (avatarsMap[nomeNorm]) return avatarsMap[nomeNorm]
+
+          const colabTokens = extractSignificantTokens(nomeNorm)
+          const firstColab = colabTokens[0] || ""
+          if (!firstColab) return undefined
+
+          for (const p of perfisComAvatar) {
+            const firstMatch =
+              p.firstToken === firstColab ||
+              p.usernameNorm === firstColab ||
+              (firstColab.length >= 5 &&
+                (p.firstToken.startsWith(firstColab) ||
+                  firstColab.startsWith(p.firstToken) ||
+                  p.usernameNorm.startsWith(firstColab) ||
+                  firstColab.startsWith(p.usernameNorm)))
+            if (!firstMatch) continue
+
+            const sharedExtraToken = colabTokens
+              .slice(1)
+              .some((t) => p.tokens.slice(1).includes(t))
+            if (sharedExtraToken) return p.avatarUrl
+          }
+
+          return undefined
+        }
+
         let list: CollaboratorBasic[] = []
 
         if (!error && data && data.length > 0) {
-          // Filtrar estritamente: SOMENTE ATIVOS e EXCLUIR PJ (PDI exclusivo para CLT e Estágio)
+          // Filtrar estritamente: SOMENTE ATIVOS (hr_colaboradores e perfis), EXCLUIR PJ e cargos/usuários fora do PDI
           const validData = data.filter((d: any) => {
             const active = isActiveCollaborator(d.status, d.data_demissao)
+            const emailNorm = (d.email || "").toLowerCase().trim()
+            const nomeNorm = normalizeTextPDI(d.nome)
+            const inactiveInPerfis =
+              (d.usuario_id && inactivePerfilIds.has(String(d.usuario_id))) ||
+              (emailNorm && inactivePerfilEmails.has(emailNorm)) ||
+              (nomeNorm && inactivePerfilNames.has(nomeNorm))
             const isPJ = isPJCollaborator(d.regime_contratacao, d.funcao, d.cnpj, d.preferencia_incentivos)
-            return active && !isPJ
+            const excludedPDI = isExcludedFromPDI(d.nome, d.funcao)
+            return active && !inactiveInPerfis && !isPJ && !excludedPDI
           })
 
           list = validData.map((d: any) => {
@@ -830,6 +944,7 @@ export default function PDIPage() {
               avatarsMap[userIdKey] ||
               avatarsMap[emailKey] ||
               avatarsMap[nameKey] ||
+              resolvePerfilAvatar(d.nome) ||
               d.avatar_url ||
               d.foto_url ||
               `https://picsum.photos/seed/${encodeURIComponent(d.nome || d.id)}/100/100`
@@ -947,6 +1062,9 @@ export default function PDIPage() {
                   feedbacks: parseList(row.feedbacks).length > 0
                     ? parseList(row.feedbacks)
                     : parseList(dbDados.feedbacks),
+                  alinhamentos: parseList(row.alinhamentos).length > 0
+                    ? parseList(row.alinhamentos)
+                    : parseList(dbDados.alinhamentos),
                   comportamentos: parseList(row.comportamentos).length > 0
                     ? parseList(row.comportamentos)
                     : parseList(dbDados.comportamentos),
@@ -1023,6 +1141,7 @@ export default function PDIPage() {
         pontos_fortes: pdiData.pontosFortes || [],
         competencias_novas: pdiData.competenciasNovas || [],
         feedbacks: pdiData.feedbacks || [],
+        alinhamentos: pdiData.alinhamentos || [],
         comportamentos: pdiData.comportamentos || [],
         acoes: pdiData.acoes || [],
         registro_semanal: pdiData.registroSemanal || {},
@@ -1048,15 +1167,22 @@ export default function PDIPage() {
 
       if (error) {
         console.warn("Aviso no upsert pdi, tentando fallback update/insert:", error.message)
-        const { data: existing } = await supabase
+        const { alinhamentos: _ignoredAlinhamentos, ...fallbackPayload } = payload
+        const safePayload = error.message?.toLowerCase().includes("alinhamentos") ? fallbackPayload : payload
+        const { error: retryUpsertError } = await supabase
           .from("pdi")
-          .select("id")
-          .eq("colaborador_id", String(colaboradorId))
-          .maybeSingle()
-        if (existing?.id) {
-          await supabase.from("pdi").update(payload).eq("colaborador_id", String(colaboradorId))
-        } else {
-          await supabase.from("pdi").insert(payload)
+          .upsert(safePayload, { onConflict: "colaborador_id" })
+        if (retryUpsertError) {
+          const { data: existing } = await supabase
+            .from("pdi")
+            .select("id")
+            .eq("colaborador_id", String(colaboradorId))
+            .maybeSingle()
+          if (existing?.id) {
+            await supabase.from("pdi").update(safePayload).eq("colaborador_id", String(colaboradorId))
+          } else {
+            await supabase.from("pdi").insert(safePayload)
+          }
         }
       }
       return true
@@ -1182,9 +1308,14 @@ export default function PDIPage() {
 
   const handleConfirmDeleteFeedback = async () => {
     if (!selectedColab?.pdiData || feedbackParaExcluir === null) return
+    const targetList = feedbackParaExcluir.targetList || "feedbacks"
+    const isAlinhamento = targetList === "alinhamentos"
     setIsDeletingFeedback(true)
     try {
-      const updatedFeedbacks = selectedColab.pdiData.feedbacks.filter((fb, i) => {
+      const currentItems = isAlinhamento
+        ? (selectedColab.pdiData.alinhamentos || [])
+        : selectedColab.pdiData.feedbacks
+      const updatedItems = currentItems.filter((fb, i) => {
         if (feedbackParaExcluir.feedback.id && fb.id) {
           return fb.id !== feedbackParaExcluir.feedback.id
         }
@@ -1192,12 +1323,12 @@ export default function PDIPage() {
       })
       await handleUpdatePDIData({
         ...selectedColab.pdiData,
-        feedbacks: updatedFeedbacks
+        [targetList]: updatedItems
       }, true)
       setFeedbackParaExcluir(null)
-      toast.success("Feedback excluído com sucesso!")
+      toast.success(isAlinhamento ? "Alinhamento excluído com sucesso!" : "Feedback excluído com sucesso!")
     } catch (e) {
-      toast.error("Erro ao excluir feedback.")
+      toast.error(isAlinhamento ? "Erro ao excluir alinhamento." : "Erro ao excluir feedback.")
     } finally {
       setIsDeletingFeedback(false)
     }
@@ -1226,7 +1357,8 @@ export default function PDIPage() {
     }
   }
 
-  const handleOpenEditFeedback = (fb: PDIFeedback, index: number) => {
+  const handleOpenEditFeedback = (fb: PDIFeedback, index: number, mode: "feedback" | "alinhamento" = "feedback") => {
+    setFeedbackModalMode(mode)
     setEditingFeedbackIndex(index)
     setNewFeedbackData({
       id: fb.id,
@@ -1238,6 +1370,7 @@ export default function PDIPage() {
       pontosMelhoria: fb.pontosMelhoria || "",
       combinados: fb.combinados || "",
       dataRetorno: toDateInputValue(fb.dataRetorno) || fb.dataRetorno || "",
+      alinhamento: fb.alinhamento || "",
       anexos: fb.anexos ? [...fb.anexos] : []
     })
     setShowAddFeedbackModal(true)
@@ -1277,6 +1410,7 @@ export default function PDIPage() {
         pontos_fortes: selectedColab.pdiData.pontosFortes || [],
         competencias_novas: selectedColab.pdiData.competenciasNovas || [],
         feedbacks: selectedColab.pdiData.feedbacks || [],
+        alinhamentos: selectedColab.pdiData.alinhamentos || [],
         comportamentos: selectedColab.pdiData.comportamentos || [],
         acoes: selectedColab.pdiData.acoes || [],
         registro_semanal: selectedColab.pdiData.registroSemanal || {},
@@ -1302,6 +1436,10 @@ export default function PDIPage() {
 
       if (error) {
         console.warn("Aviso ao persistir no Supabase tabela pdi:", error.message)
+        if (error.message?.toLowerCase().includes("alinhamentos")) {
+          const { alinhamentos: _ignoredAlinhamentos, ...fallbackPayload } = payload
+          await supabase.from("pdi").upsert(fallbackPayload, { onConflict: "colaborador_id" })
+        }
       }
 
       toast.success(`Ficha do PDI de ${selectedColab.name} salva com sucesso no banco de dados!`, { id: toastId })
@@ -1350,8 +1488,9 @@ Registrado no SharkConsig CRM - Módulo PDI`
       // Regra 1: Somente colaboradores Ativos
       if (!isActiveCollaborator(c.status)) return false
 
-      // Regra 2: Módulo exclusivo para CLT e Estágio (remover PJ)
+      // Regra 2: Módulo exclusivo para CLT e Estágio (remover PJ) e cargos/perfis excluídos do PDI
       if (isPJCollaborator(c.employmentType, c.role, c.cnpj)) return false
+      if (isExcludedFromPDI(c.name, c.role)) return false
 
       const matchSearch = 
         c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -1843,11 +1982,12 @@ Registrado no SharkConsig CRM - Módulo PDI`
                     { id: 1, label: "1. Perfil & Contexto", icon: User },
                     { id: 2, label: "2. Habilidades & Forças", icon: Award },
                     { id: 3, label: "3. Histórico de Feedbacks", icon: MessageSquare },
-                    { id: 4, label: "4. Comportamentos a Desenvolver", icon: AlertCircle },
-                    { id: 5, label: "5. PDI & Registro Semanal", icon: Target },
-                    { id: 6, label: "6. Evidências & Entregas", icon: FileCheck },
-                    { id: 7, label: "7. Evolução & Reavaliações", icon: TrendingUp },
-                    { id: 8, label: "8. Potencial & Próximos Passos", icon: Compass },
+                    { id: 4, label: "4. Histórico de Alinhamentos", icon: MessageSquare },
+                    { id: 5, label: "5. Comportamentos a Desenvolver", icon: AlertCircle },
+                    { id: 6, label: "6. PDI & Registro Semanal", icon: Target },
+                    { id: 7, label: "7. Evidências & Entregas", icon: FileCheck },
+                    { id: 8, label: "8. Evolução & Reavaliações", icon: TrendingUp },
+                    { id: 9, label: "9. Potencial & Próximos Passos", icon: Compass },
                   ].map((tab) => {
                     const Icon = tab.icon
                     const isActive = activeTab === tab.id
@@ -2395,16 +2535,17 @@ Registrado no SharkConsig CRM - Módulo PDI`
                   <div>
                     <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
                       <MessageSquare className="w-5 h-5 text-[#00D492]" />
-                      <span>Linha do Tempo de Feedbacks & Alinhamentos</span>
+                      <span>Linha do Tempo de Feedback</span>
                     </h3>
                     <p className="text-xs text-slate-500 font-medium">
-                      Histórico transparente de 1:1s, alinhamentos de expectativas e combinados acordados.
+                      Histórico transparente de 1:1s, feedbacks recebidos e combinados acordados.
                     </p>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => {
+                      setFeedbackModalMode("feedback")
                       setEditingFeedbackIndex(null)
                       setNewFeedbackData({
                         data: new Date().toISOString().split("T")[0],
@@ -2529,9 +2670,132 @@ Registrado no SharkConsig CRM - Módulo PDI`
             )}
 
             {/* ---------------------------------------------------------- */}
-            {/* ABA 4: COMPORTAMENTOS A DESENVOLVER                        */}
+            {/* ABA 4: HISTÓRICO DE ALINHAMENTOS                           */}
             {/* ---------------------------------------------------------- */}
             {activeTab === 4 && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                      <MessageSquare className="w-5 h-5 text-[#00D492]" />
+                      <span>Linha do Tempo de Alinhamentos</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium">
+                      Histórico transparente de 1:1s, alinhamentos de expectativas e combinados acordados.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedbackModalMode("alinhamento")
+                      setEditingFeedbackIndex(null)
+                      setNewFeedbackData({
+                        data: new Date().toISOString().split("T")[0],
+                        responsavel: "",
+                        contexto: "",
+                        percepcaoFuncionario: "",
+                        pontosPositivos: "",
+                        pontosMelhoria: "",
+                        combinados: "",
+                        dataRetorno: "",
+                        alinhamento: "",
+                        anexos: []
+                      })
+                      setShowAddFeedbackModal(true)
+                    }}
+                    className="bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all flex items-center gap-2 cursor-pointer shadow-sm self-start sm:self-auto"
+                  >
+                    <Plus className="w-4 h-4 text-[#00D492]" />
+                    <span>Registrar Novo Alinhamento</span>
+                  </button>
+                </div>
+
+                {/* Timeline */}
+                <div className="space-y-6">
+                  {(selectedColab.pdiData.alinhamentos || []).length === 0 ? (
+                    <div className="text-center py-12 text-slate-400 text-xs font-semibold">
+                      Nenhum alinhamento registrado ainda para este colaborador.
+                    </div>
+                  ) : (
+                    (selectedColab.pdiData.alinhamentos || []).map((al, idx) => (
+                      <div key={al.id || idx} className="relative pl-6 border-l-2 border-slate-200 space-y-3 pb-6 last:pb-0">
+                        {/* Timeline Pin */}
+                        <div className="absolute -left-[9px] top-0 w-4 h-4 rounded-full bg-slate-900 ring-4 ring-white" />
+
+                        {/* Alinhamento Card */}
+                        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-black text-slate-900">{formatDateBR(al.data)}</span>
+                              <span className="text-slate-300">•</span>
+                              <span className="text-xs font-semibold text-slate-600">Por: <strong>{al.responsavel}</strong></span>
+
+                              {al.anexos && al.anexos.length > 0 && (
+                                <div className="flex items-center gap-1.5 flex-wrap ml-1 pl-2 border-l border-slate-200">
+                                  {al.anexos.map((att, attIdx) => (
+                                    <button
+                                      key={att.id || attIdx}
+                                      type="button"
+                                      onClick={() => setPreviewAttachment(att)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-white hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300 text-slate-700 border border-slate-200 transition-all shadow-xs cursor-pointer group"
+                                      title={`Visualizar anexo: ${att.name}`}
+                                    >
+                                      {getAttachmentIcon(att.type)}
+                                      <span className="max-w-[130px] truncate">{att.name}</span>
+                                      <ExternalLink className="w-2.5 h-2.5 opacity-40 group-hover:opacity-100 transition-opacity shrink-0" />
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditFeedback(al, idx, "alinhamento")}
+                                className="text-slate-400 hover:text-blue-600 p-1.5 rounded-lg hover:bg-blue-50 transition-colors cursor-pointer"
+                                title="Editar este alinhamento"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setFeedbackParaExcluir({ feedback: al, index: idx, targetList: "alinhamentos" })}
+                                className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                                title="Excluir este alinhamento"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-3 text-xs">
+                            <div>
+                              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Contexto ou Situação Abordada</span>
+                              <p className="font-semibold text-slate-800 mt-0.5">{al.contexto}</p>
+                            </div>
+
+                            <div className="bg-white p-3.5 rounded-xl border border-slate-200">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Alinhamento</span>
+                              <p className="font-medium text-slate-800 whitespace-pre-wrap leading-relaxed">
+                                {al.alinhamento || al.combinados || "—"}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ---------------------------------------------------------- */}
+            {/* ABA 5: COMPORTAMENTOS A DESENVOLVER                        */}
+            {/* ---------------------------------------------------------- */}
+            {activeTab === 5 && (
               <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
                   <div>
@@ -2638,9 +2902,9 @@ Registrado no SharkConsig CRM - Módulo PDI`
             )}
 
             {/* ---------------------------------------------------------- */}
-            {/* ABA 5: PDI & REGISTRO SEMANAL (Fiel à Imagem 3.jpeg)        */}
+            {/* ABA 6: PDI & REGISTRO SEMANAL (Fiel à Imagem 3.jpeg)        */}
             {/* ---------------------------------------------------------- */}
-            {activeTab === 5 && (
+            {activeTab === 6 && (
               <div className="space-y-6">
                 
                 {/* ====================================================== */}
@@ -2882,9 +3146,9 @@ Registrado no SharkConsig CRM - Módulo PDI`
             )}
 
             {/* ---------------------------------------------------------- */}
-            {/* ABA 6: EVIDÊNCIAS & ENTREGAS                               */}
+            {/* ABA 7: EVIDÊNCIAS & ENTREGAS                               */}
             {/* ---------------------------------------------------------- */}
-            {activeTab === 6 && (
+            {activeTab === 7 && (
               <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
                   <div>
@@ -3077,9 +3341,9 @@ Registrado no SharkConsig CRM - Módulo PDI`
             )}
 
             {/* ---------------------------------------------------------- */}
-            {/* ABA 7: EVOLUÇÃO & REAVALIAÇÕES                             */}
+            {/* ABA 8: EVOLUÇÃO & REAVALIAÇÕES                             */}
             {/* ---------------------------------------------------------- */}
-            {activeTab === 7 && (
+            {activeTab === 8 && (
               <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
                 <div className="border-b border-slate-100 pb-4">
                   <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -3152,9 +3416,9 @@ Registrado no SharkConsig CRM - Módulo PDI`
             )}
 
             {/* ---------------------------------------------------------- */}
-            {/* ABA 8: POTENCIAL & PRÓXIMOS PASSOS                         */}
+            {/* ABA 9: POTENCIAL & PRÓXIMOS PASSOS                         */}
             {/* ---------------------------------------------------------- */}
-            {activeTab === 8 && (
+            {activeTab === 9 && (
               <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
                   <div>
@@ -3280,7 +3544,7 @@ Registrado no SharkConsig CRM - Módulo PDI`
               <div className="space-y-1 flex-1">
                 <h3 className="text-base font-black text-slate-900 leading-tight">Confirmar Exclusão</h3>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Tem certeza que deseja excluir o feedback de <strong className="text-slate-900 font-bold">{formatDateBR(feedbackParaExcluir.feedback.data) || "data não informada"}</strong> registrado por <strong className="text-slate-900 font-bold">{feedbackParaExcluir.feedback.responsavel || "responsável não informado"}</strong>?
+                  Tem certeza que deseja excluir {feedbackParaExcluir.targetList === "alinhamentos" ? "o alinhamento" : "o feedback"} de <strong className="text-slate-900 font-bold">{formatDateBR(feedbackParaExcluir.feedback.data) || "data não informada"}</strong> registrado por <strong className="text-slate-900 font-bold">{feedbackParaExcluir.feedback.responsavel || "responsável não informado"}</strong>?
                 </p>
                 <p className="text-[11px] text-rose-600 font-semibold mt-1">
                   Esta ação é irreversível e o registro será removido permanentemente do PDI.
@@ -3366,12 +3630,12 @@ Registrado no SharkConsig CRM - Módulo PDI`
                 {editingFeedbackIndex !== null ? (
                   <>
                     <Pencil className="w-4 h-4 text-[#00D492]" />
-                    <span>Editar Feedback</span>
+                    <span>{feedbackModalMode === "alinhamento" ? "Editar Alinhamento" : "Editar Feedback"}</span>
                   </>
                 ) : (
                   <>
                     <MessageSquare className="w-4 h-4 text-[#00D492]" />
-                    <span>Registrar Novo Feedback</span>
+                    <span>{feedbackModalMode === "alinhamento" ? "Registrar Novo Alinhamento" : "Registrar Novo Feedback"}</span>
                   </>
                 )}
               </h3>
@@ -3417,35 +3681,50 @@ Registrado no SharkConsig CRM - Módulo PDI`
                 />
               </div>
 
-              <div>
-                <label className="font-bold text-slate-600 block mb-1">Percepção do Colaborador</label>
-                <input
-                  type="text"
-                  value={newFeedbackData.percepcaoFuncionario}
-                  onChange={(e) => setNewFeedbackData({ ...newFeedbackData, percepcaoFuncionario: e.target.value })}
-                  placeholder="Como o colaborador reagiu..."
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800"
-                />
-              </div>
+              {feedbackModalMode === "alinhamento" ? (
+                <div>
+                  <label className="font-bold text-slate-600 block mb-1">Alinhamento</label>
+                  <textarea
+                    rows={4}
+                    value={newFeedbackData.alinhamento || ""}
+                    onChange={(e) => setNewFeedbackData({ ...newFeedbackData, alinhamento: e.target.value })}
+                    placeholder="Descreva os detalhes do alinhamento realizado..."
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-[#00D492] transition-colors resize-y"
+                  />
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Percepção do Colaborador</label>
+                    <input
+                      type="text"
+                      value={newFeedbackData.percepcaoFuncionario}
+                      onChange={(e) => setNewFeedbackData({ ...newFeedbackData, percepcaoFuncionario: e.target.value })}
+                      placeholder="Como o colaborador reagiu..."
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800"
+                    />
+                  </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <FormattedFeedbackField
-                  label="Pontos Positivos"
-                  labelColor="text-emerald-700"
-                  value={newFeedbackData.pontosPositivos}
-                  onChange={(val) => setNewFeedbackData({ ...newFeedbackData, pontosPositivos: val })}
-                  placeholder="Ex.: Demonstrou dedicação na prospecção e rápida assimilação das orientações..."
-                  rows={3}
-                />
-                <FormattedFeedbackField
-                  label="Pontos de Melhoria"
-                  labelColor="text-amber-700"
-                  value={newFeedbackData.pontosMelhoria}
-                  onChange={(val) => setNewFeedbackData({ ...newFeedbackData, pontosMelhoria: val })}
-                  placeholder="Ex.: Aprimorar assertividade no fechamento e contorno de objeções de taxas..."
-                  rows={3}
-                />
-              </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <FormattedFeedbackField
+                      label="Pontos Positivos"
+                      labelColor="text-emerald-700"
+                      value={newFeedbackData.pontosPositivos}
+                      onChange={(val) => setNewFeedbackData({ ...newFeedbackData, pontosPositivos: val })}
+                      placeholder="Ex.: Demonstrou dedicação na prospecção e rápida assimilação das orientações..."
+                      rows={3}
+                    />
+                    <FormattedFeedbackField
+                      label="Pontos de Melhoria"
+                      labelColor="text-amber-700"
+                      value={newFeedbackData.pontosMelhoria}
+                      onChange={(val) => setNewFeedbackData({ ...newFeedbackData, pontosMelhoria: val })}
+                      placeholder="Ex.: Aprimorar assertividade no fechamento e contorno de objeções de taxas..."
+                      rows={3}
+                    />
+                  </div>
+                </>
+              )}
 
               {/* Anexos do Feedback (fotos, documentos, áudios, vídeos) */}
               <div className="space-y-2 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
@@ -3453,7 +3732,7 @@ Registrado no SharkConsig CRM - Módulo PDI`
                   <div className="flex items-center gap-1.5">
                     <Paperclip className="w-4 h-4 text-slate-600" />
                     <label className="font-bold text-slate-800 text-xs">
-                      Anexos do Feedback
+                      {feedbackModalMode === "alinhamento" ? "Anexos do Alinhamento" : "Anexos do Feedback"}
                     </label>
                     <span className="text-[11px] text-slate-400 font-medium">
                       (imagens, documentos, áudios ou vídeos)
@@ -3537,31 +3816,37 @@ Registrado no SharkConsig CRM - Módulo PDI`
                   </div>
                 ) : (
                   <p className="text-[11px] text-slate-400 italic">
-                    Nenhum arquivo anexado a este feedback ainda.
+                    {feedbackModalMode === "alinhamento"
+                      ? "Nenhum arquivo anexado a este alinhamento ainda."
+                      : "Nenhum arquivo anexado a este feedback ainda."}
                   </p>
                 )}
               </div>
 
-              <div>
-                <label className="font-bold text-slate-600 block mb-1">Combinados Definidos</label>
-                <input
-                  type="text"
-                  value={newFeedbackData.combinados}
-                  onChange={(e) => setNewFeedbackData({ ...newFeedbackData, combinados: e.target.value })}
-                  placeholder="Acordos e ações práticas..."
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 font-bold"
-                />
-              </div>
+              {feedbackModalMode !== "alinhamento" && (
+                <>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Combinados Definidos</label>
+                    <input
+                      type="text"
+                      value={newFeedbackData.combinados}
+                      onChange={(e) => setNewFeedbackData({ ...newFeedbackData, combinados: e.target.value })}
+                      placeholder="Acordos e ações práticas..."
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 font-bold"
+                    />
+                  </div>
 
-              <div>
-                <label className="font-bold text-slate-600 block mb-1">Data para Retomar o Assunto</label>
-                <input
-                  type="date"
-                  value={toDateInputValue(newFeedbackData.dataRetorno)}
-                  onChange={(e) => setNewFeedbackData({ ...newFeedbackData, dataRetorno: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 font-semibold focus:outline-none focus:border-[#00D492] transition-colors cursor-pointer"
-                />
-              </div>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">Data para Retomar o Assunto</label>
+                    <input
+                      type="date"
+                      value={toDateInputValue(newFeedbackData.dataRetorno)}
+                      onChange={(e) => setNewFeedbackData({ ...newFeedbackData, dataRetorno: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 font-semibold focus:outline-none focus:border-[#00D492] transition-colors cursor-pointer"
+                    />
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
@@ -3579,10 +3864,13 @@ Registrado no SharkConsig CRM - Módulo PDI`
                     toast.error("Preencha ao menos o responsável e o contexto.")
                     return
                   }
-                  if (editingFeedbackIndex !== null && selectedColab.pdiData?.feedbacks) {
-                    const updatedFeedbacks = [...selectedColab.pdiData.feedbacks]
-                    const currentId = updatedFeedbacks[editingFeedbackIndex]?.id || `fb-${Date.now()}`
-                    updatedFeedbacks[editingFeedbackIndex] = {
+                  const isAlinhamento = feedbackModalMode === "alinhamento"
+                  if (editingFeedbackIndex !== null) {
+                    const currentList = isAlinhamento
+                      ? [...(selectedColab.pdiData?.alinhamentos || [])]
+                      : [...(selectedColab.pdiData?.feedbacks || [])]
+                    const currentId = currentList[editingFeedbackIndex]?.id || `${isAlinhamento ? "al" : "fb"}-${Date.now()}`
+                    currentList[editingFeedbackIndex] = {
                       id: currentId,
                       data: formatDateBR(newFeedbackData.data) || newFeedbackData.data || new Date().toLocaleDateString("pt-BR"),
                       responsavel: newFeedbackData.responsavel || "",
@@ -3592,18 +3880,19 @@ Registrado no SharkConsig CRM - Módulo PDI`
                       pontosMelhoria: newFeedbackData.pontosMelhoria || "",
                       combinados: newFeedbackData.combinados || "",
                       dataRetorno: formatDateBR(newFeedbackData.dataRetorno) || newFeedbackData.dataRetorno || "",
+                      alinhamento: newFeedbackData.alinhamento || "",
                       anexos: newFeedbackData.anexos || []
                     }
                     handleUpdatePDIData({
-                      ...selectedColab.pdiData,
-                      feedbacks: updatedFeedbacks
-                    })
+                      ...selectedColab.pdiData!,
+                      [isAlinhamento ? "alinhamentos" : "feedbacks"]: currentList
+                    }, true)
                     setShowAddFeedbackModal(false)
                     setEditingFeedbackIndex(null)
-                    toast.success("Feedback atualizado com sucesso!")
+                    toast.success(isAlinhamento ? "Alinhamento atualizado com sucesso!" : "Feedback atualizado com sucesso!")
                   } else {
                     const created: PDIFeedback = {
-                      id: `fb-${Date.now()}`,
+                      id: `${isAlinhamento ? "al" : "fb"}-${Date.now()}`,
                       data: formatDateBR(newFeedbackData.data) || new Date().toLocaleDateString("pt-BR"),
                       responsavel: newFeedbackData.responsavel || "",
                       contexto: newFeedbackData.contexto || "",
@@ -3612,19 +3901,27 @@ Registrado no SharkConsig CRM - Módulo PDI`
                       pontosMelhoria: newFeedbackData.pontosMelhoria || "",
                       combinados: newFeedbackData.combinados || "",
                       dataRetorno: formatDateBR(newFeedbackData.dataRetorno) || "",
+                      alinhamento: newFeedbackData.alinhamento || "",
                       anexos: newFeedbackData.anexos || []
                     }
+                    const currentList = isAlinhamento
+                      ? (selectedColab.pdiData?.alinhamentos || [])
+                      : (selectedColab.pdiData?.feedbacks || [])
                     handleUpdatePDIData({
                       ...selectedColab.pdiData!,
-                      feedbacks: [created, ...selectedColab.pdiData!.feedbacks]
-                    })
+                      [isAlinhamento ? "alinhamentos" : "feedbacks"]: [created, ...currentList]
+                    }, true)
                     setShowAddFeedbackModal(false)
-                    toast.success("Feedback registrado com sucesso!")
+                    toast.success(isAlinhamento ? "Alinhamento registrado com sucesso!" : "Feedback registrado com sucesso!")
                   }
                 }}
                 className="bg-slate-900 hover:bg-[#00D492] hover:text-slate-950 text-white font-extrabold text-xs px-5 py-2.5 rounded-xl transition-all cursor-pointer shadow-sm"
               >
-                {editingFeedbackIndex !== null ? "Salvar Alterações" : "Salvar Feedback"}
+                {editingFeedbackIndex !== null
+                  ? "Salvar Alterações"
+                  : feedbackModalMode === "alinhamento"
+                    ? "Salvar Alinhamento"
+                    : "Salvar Feedback"}
               </button>
             </div>
           </div>

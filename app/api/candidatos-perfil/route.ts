@@ -315,24 +315,26 @@ export async function PATCH(request: Request) {
         } else if (token) {
           query = query.eq("token_acesso", token)
         }
-        const { data: cand } = await query.maybeSingle()
+        const { data: cand, error: candFetchErr } = await query.maybeSingle()
 
-        const respostasAtuais = (cand?.respostas && typeof cand.respostas === "object") ? { ...cand.respostas } : {}
-        respostasAtuais.perfil_visto = novoVisto
+        if (!candFetchErr && cand) {
+          const respostasAtuais = (cand.respostas && typeof cand.respostas === "object") ? { ...cand.respostas } : {}
+          respostasAtuais.perfil_visto = novoVisto
 
-        // 2. Atualiza respostas na tabela perfil_candidatos
-        const updatePayload: Record<string, any> = {
-          respostas: respostasAtuais,
-          updated_at: agora.toISOString()
+          // 2. Atualiza respostas na tabela perfil_candidatos
+          const updatePayload: Record<string, any> = {
+            respostas: respostasAtuais,
+            updated_at: agora.toISOString()
+          }
+
+          let updateQuery = supabaseAdmin.from("perfil_candidatos").update(updatePayload)
+          if (id) {
+            updateQuery = updateQuery.eq("id", id)
+          } else if (token) {
+            updateQuery = updateQuery.eq("token_acesso", token)
+          }
+          await updateQuery
         }
-
-        let updateQuery = supabaseAdmin.from("perfil_candidatos").update(updatePayload)
-        if (id) {
-          updateQuery = updateQuery.eq("id", id)
-        } else if (token) {
-          updateQuery = updateQuery.eq("token_acesso", token)
-        }
-        await updateQuery
 
         // Se a coluna perfil_visto existir no schema físico, atualiza também
         try {
