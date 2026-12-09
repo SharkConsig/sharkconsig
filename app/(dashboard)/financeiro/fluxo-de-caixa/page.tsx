@@ -130,12 +130,10 @@ interface ProposalLite {
   valor_operacao?: number
   valor_cliente?: number
   valor_cliente_operacional?: number
-  valor_base?: number
   valor_parcela?: number
   coeficiente_prazo?: string
   comissao_banco_porcentagem?: number | null
   comissao_banco_valor?: number | null
-  comissao_pj_valor?: number | null
   valor_producao?: number | null
   data_pago_cliente?: string
   updated_at?: string
@@ -294,6 +292,10 @@ function toYMD(dateInput?: string | null): string {
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
     return str.slice(0, 10)
   }
+  const brMatch = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/)
+  if (brMatch) {
+    return `${brMatch[3]}-${brMatch[2]}-${brMatch[1]}`
+  }
   const parsed = new Date(str)
   if (!isNaN(parsed.getTime())) {
     return format(parsed, "yyyy-MM-dd")
@@ -373,6 +375,7 @@ export default function FluxoDeCaixaPage() {
   const supabaseAccountsTableAvailableRef = useRef<boolean | null>(null)
   const supabaseMovementsTableAvailableRef = useRef<boolean | null>(null)
   const supabaseLinksTableAvailableRef = useRef<boolean | null>(null)
+  const supabaseBillsTableAvailableRef = useRef<boolean | null>(null)
 
   // Filters State
   const [periodPreset, setPeriodPreset] = useState<"HOJE" | "MES_ATUAL" | "MES_ANTERIOR" | "ULTIMOS_30" | "PROXIMOS_30" | "ANO_ATUAL" | "TUDO" | "CUSTOM">("MES_ATUAL")
@@ -514,15 +517,18 @@ export default function FluxoDeCaixaPage() {
     loadLocalIntegratedCaches()
 
     try {
-      // Lean parallel queries selecting only required columns to protect Supabase & Cloud Run memory
+      const PROPOSTAS_CASHFLOW_COLS =
+        "id, id_lead, nome_cliente, cliente_cpf, corretor, corretor_id, banco, convenio, tipo_operacao, status, observacoes, valor_operacao, valor_cliente, valor_cliente_operacional, valor_parcela, coeficiente_prazo, comissao_banco_porcentagem, comissao_banco_valor, valor_producao, data_pago_cliente, updated_at, created_at"
+      const STATUS_RECEBER = ["PAGO AO CLIENTE - AGUARDANDO PÓS-VENDA", "PÓS-VENDA REALIZADA", "PAGAMENTO DEVOLVIDO"]
+
+      // Lean parallel queries selecting only existing required columns to protect Supabase & Cloud Run memory
       const [propostasRes, pjRes, configsRes, bancosRes] = await Promise.all([
         supabase
           .from("propostas")
-          .select(
-            "id, id_lead, nome_cliente, cliente_cpf, corretor, corretor_id, banco, convenio, tipo_operacao, status, observacoes, valor_operacao, valor_cliente, valor_cliente_operacional, valor_base, valor_parcela, coeficiente_prazo, comissao_banco_porcentagem, comissao_banco_valor, comissao_pj_valor, valor_producao, data_pago_cliente, updated_at, created_at"
-          )
-          .in("status", ["PAGO AO CLIENTE - AGUARDANDO PÓS-VENDA", "PÓS-VENDA REALIZADA", "PAGAMENTO DEVOLVIDO"])
-          .order("updated_at", { ascending: false }),
+          .select(PROPOSTAS_CASHFLOW_COLS)
+          .in("status", STATUS_RECEBER)
+          .order("updated_at", { ascending: false })
+          .range(0, 999),
         supabase
           .from("historico_pagamentos_pj")
           .select(
@@ -535,8 +541,26 @@ export default function FluxoDeCaixaPage() {
         supabase.from("bancos").select("id, nome")
       ])
 
-      if (!propostasRes.error && Array.isArray(propostasRes.data)) {
-        const cleanProps = (propostasRes.data as ProposalLite[]).filter((p) => {
+      if (propostasRes.error) {
+        console.error("Erro ao buscar propostas para Fluxo de Caixa:", propostasRes.error.message)
+      } else if (Array.isArray(propostasRes.data)) {
+        let allPropostas = propostasRes.data as ProposalLite[]
+        // Paginate only when >1000 rows exist (capped at 5000 rows to protect DB/Cloud Run)
+        let pageOffset = 1000
+        while (allPropostas.length === pageOffset && pageOffset < 5000) {
+          const { data: nextBatch, error: nextErr } = await supabase
+            .from("propostas")
+            .select(PROPOSTAS_CASHFLOW_COLS)
+            .in("status", STATUS_RECEBER)
+            .order("updated_at", { ascending: false })
+            .range(pageOffset, pageOffset + 999)
+          if (nextErr || !Array.isArray(nextBatch) || nextBatch.length === 0) break
+          allPropostas = [...allPropostas, ...(nextBatch as ProposalLite[])]
+          if (nextBatch.length < 1000) break
+          pageOffset += 1000
+        }
+
+        const cleanProps = allPropostas.filter((p) => {
           const s = (p.status || "").trim().toUpperCase()
           return s !== "" && !s.includes("CANCELAD")
         })
@@ -570,14 +594,21 @@ export default function FluxoDeCaixaPage() {
 
       if (!configsRes.error && Array.isArray(configsRes.data)) {
         setProdutosConfigs(configsRes.data)
+      } else if (configsRes.error) {
+        const { data: fallbackConfigs } = await supabase
+          .from("produtos_config")
+          .select("id, nome_tabela, prazo, coeficiente, percentual_comissao, banco_id, regras, ativo")
+        if (Array.isArray(fallbackConfigs)) {
+          setProdutosConfigs(fallbackConfigs)
+        }
       }
 
       if (!bancosRes.error && Array.isArray(bancosRes.data)) {
         setBancosList(bancosRes.data)
       }
 
-      // Sync bank accounts, external movements & account links from Supabase (parallel with column projection)
-      const [accRes, movRes, linkRes] = await Promise.all([
+      // Sync bank accounts, external movements, account links & bills from Supabase (parallel with column projection)
+      const [accRes, movRes, linkRes, billsRes] = await Promise.all([
         supabaseAccountsTableAvailableRef.current !== false
           ? supabase
               .from("financeiro_contas_bancarias")
@@ -592,6 +623,12 @@ export default function FluxoDeCaixaPage() {
           : Promise.resolve({ data: null, error: { message: "skipped" } as any }),
         supabaseLinksTableAvailableRef.current !== false
           ? supabase.from("financeiro_fluxo_vinculos").select("uid, conta_id")
+          : Promise.resolve({ data: null, error: { message: "skipped" } as any }),
+        supabaseBillsTableAvailableRef.current !== false
+          ? supabase
+              .from("financeiro_contas_a_pagar")
+              .select("id, fornecedor, valor, data_vencimento, categoria, status, observacoes, created_at")
+              .order("data_vencimento", { ascending: false })
           : Promise.resolve({ data: null, error: { message: "skipped" } as any })
       ])
 
@@ -650,6 +687,57 @@ export default function FluxoDeCaixaPage() {
       } else if (linkRes.error && linkRes.error.message !== "skipped") {
         supabaseLinksTableAvailableRef.current = false
       }
+
+      if (!billsRes.error && Array.isArray(billsRes.data)) {
+        supabaseBillsTableAvailableRef.current = true
+        if (billsRes.data.length > 0) {
+          const today = startOfDay(new Date())
+          const dbBills: BillRecord[] = billsRes.data.map((b: any) => {
+            const venc = b.data_vencimento ? String(b.data_vencimento).slice(0, 10) : ""
+            let st = (b.status || "Pendente") as BillRecord["status"]
+            if (st === "Pendente" && venc) {
+              const due = startOfDay(new Date(venc))
+              if (!isNaN(due.getTime()) && isBefore(due, today)) {
+                st = "Atrasado"
+              }
+            }
+            return {
+              id: String(b.id),
+              fornecedor: String(b.fornecedor || ""),
+              valor: Number(b.valor || 0),
+              data_vencimento: venc,
+              categoria: String(b.categoria || "Outros"),
+              status: st,
+              observacoes: b.observacoes || "",
+              created_at: b.created_at || new Date().toISOString()
+            }
+          })
+          setBills(dbBills)
+          if (typeof window !== "undefined") {
+            localStorage.setItem(STORAGE_KEYS.BILLS, JSON.stringify(dbBills))
+          }
+        } else if (typeof window !== "undefined") {
+          const cachedRaw = localStorage.getItem(STORAGE_KEYS.BILLS)
+          const cachedBills = cachedRaw ? JSON.parse(cachedRaw) : []
+          if (Array.isArray(cachedBills) && cachedBills.length > 0) {
+            await supabase.from("financeiro_contas_a_pagar").upsert(
+              cachedBills.map((b: any) => ({
+                id: b.id,
+                fornecedor: b.fornecedor,
+                valor: Number(b.valor || 0),
+                data_vencimento: b.data_vencimento,
+                categoria: b.categoria,
+                status: b.status,
+                observacoes: b.observacoes || null,
+                created_at: b.created_at || new Date().toISOString()
+              })),
+              { onConflict: "id" }
+            )
+          }
+        }
+      } else if (billsRes.error && billsRes.error.message !== "skipped") {
+        supabaseBillsTableAvailableRef.current = false
+      }
     } catch (err) {
       console.error("Erro ao carregar dados integrados do Fluxo de Caixa:", err)
       toast.error("Não foi possível atualizar todos os módulos do Fluxo de Caixa.")
@@ -667,11 +755,13 @@ export default function FluxoDeCaixaPage() {
     if (typeof window !== "undefined") {
       window.addEventListener("storage", handleStorageOrCustom)
       window.addEventListener("historico_pj_updated", handleStorageOrCustom)
+      window.addEventListener("contas_pagar_updated", handleStorageOrCustom)
     }
     return () => {
       if (typeof window !== "undefined") {
         window.removeEventListener("storage", handleStorageOrCustom)
         window.removeEventListener("historico_pj_updated", handleStorageOrCustom)
+        window.removeEventListener("contas_pagar_updated", handleStorageOrCustom)
       }
     }
   }, [fetchAllIntegratedData, loadLocalIntegratedCaches])
@@ -766,6 +856,15 @@ export default function FluxoDeCaixaPage() {
         if (normParsedName && normOptName) {
           if (normOptName === normParsedName) score += 100
           else if (normParsedName.startsWith(normOptName) || normOptName.startsWith(normParsedName)) score += 60
+          else {
+            const wordsParsed = normParsedName.split(/\s+/).filter((w) => w.length > 2)
+            const wordsOpt = normOptName.split(/\s+/).filter((w) => w.length > 2)
+            let matchCount = 0
+            for (const wp of wordsParsed) {
+              if (wordsOpt.includes(wp)) matchCount++
+            }
+            score += matchCount * 15
+          }
         }
 
         if (score > highestScore) {
@@ -777,6 +876,28 @@ export default function FluxoDeCaixaPage() {
       if (bestMatch && highestScore >= 15 && bestMatch.percentual_comissao !== undefined) {
         return bestMatch.percentual_comissao
       }
+
+      const exactClean = allOptions.find((opt) => {
+        const normOptBanco = normalizeStr(opt.bancoNome)
+        const matchesBanco =
+          normProposalBanco &&
+          normOptBanco &&
+          (normProposalBanco === normOptBanco || normProposalBanco.includes(normOptBanco) || normOptBanco.includes(normProposalBanco))
+        if (!matchesBanco) return false
+        const labelTextDot = opt.nome_tabela
+          ? `${opt.nome_tabela} (${opt.prazo}x | ${opt.coeficiente})`
+          : `${opt.convenioNome || "Tabela"} - ${opt.prazo}x ${opt.coeficiente}`
+        const labelTextComma = opt.nome_tabela
+          ? `${opt.nome_tabela} (${opt.prazo}x | ${String(opt.coeficiente).replace(".", ",")})`
+          : `${opt.convenioNome || "Tabela"} - ${opt.prazo}x ${String(opt.coeficiente).replace(".", ",")}`
+        const cleanLabel = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase()
+        const cpClean = cleanLabel(proposal.coeficiente_prazo)
+        return cleanLabel(labelTextDot) === cpClean || cleanLabel(labelTextComma) === cpClean
+      })
+
+      if (exactClean && exactClean.percentual_comissao !== undefined) {
+        return exactClean.percentual_comissao
+      }
       return undefined
     },
     [produtosConfigs, bancosList]
@@ -784,19 +905,10 @@ export default function FluxoDeCaixaPage() {
 
   const getProposalCommissionValue = useCallback(
     (proposal: ProposalLite): number => {
-      if (
-        proposal.comissao_banco_valor !== undefined &&
-        proposal.comissao_banco_valor !== null &&
-        !isNaN(Number(proposal.comissao_banco_valor)) &&
-        Number(proposal.comissao_banco_valor) > 0
-      ) {
-        return Number(proposal.comissao_banco_valor)
-      }
       const valOp = safeFloat(
         proposal.valor_operacao ||
           proposal.valor_cliente ||
           proposal.valor_cliente_operacional ||
-          proposal.valor_base ||
           proposal.valor_parcela ||
           0
       )
@@ -805,7 +917,18 @@ export default function FluxoDeCaixaPage() {
           ? receberCustomPercents[proposal.id_lead]
           : getCommissionPercentage(proposal)
       const pctNum = pct !== undefined && pct !== null && !isNaN(Number(pct)) ? Number(pct) : 0
-      return (valOp * pctNum) / 100
+      if (pctNum > 0 && valOp > 0) {
+        return (valOp * pctNum) / 100
+      }
+      if (
+        proposal.comissao_banco_valor !== undefined &&
+        proposal.comissao_banco_valor !== null &&
+        !isNaN(Number(proposal.comissao_banco_valor)) &&
+        Number(proposal.comissao_banco_valor) > 0
+      ) {
+        return Number(proposal.comissao_banco_valor)
+      }
+      return 0
     },
     [receberCustomPercents, getCommissionPercentage]
   )
@@ -828,7 +951,16 @@ export default function FluxoDeCaixaPage() {
 
     // 1. CONTAS A RECEBER (Comissões das Propostas)
     proposals.forEach((p) => {
-      const meta = parseFinanceMetadata(p.observacoes)
+      let meta = parseFinanceMetadata(p.observacoes)
+      if (meta.receivedDate) {
+        const recMs = new Date(meta.receivedDate).getTime()
+        const createdMs = p.created_at ? new Date(p.created_at).getTime() : 0
+        const pagoMs = p.data_pago_cliente ? new Date(p.data_pago_cliente).getTime() : 0
+        const refMs = Math.min(createdMs || Infinity, pagoMs || Infinity)
+        if (refMs !== Infinity && !isNaN(recMs) && recMs < refMs - 86400000) {
+          meta = {}
+        }
+      }
       const paymentStatus: "A_RECEBER" | "RECEBIDO" | "ESTORNADO" =
         meta.paymentStatus ||
         (meta.received !== undefined ? (meta.received ? "RECEBIDO" : "A_RECEBER") : undefined) ||
@@ -1578,17 +1710,28 @@ export default function FluxoDeCaixaPage() {
     toast.success("Vínculo com conta bancária atualizado!")
   }
 
-  // Quick pay toggle for Contas a Pagar directly synced with localStorage("sharkconsig_bills")
-  const handleToggleBillPaid = (billId: string) => {
-    const updated = bills.map((b) => {
-      if (b.id !== billId) return b
-      const nextStatus: "Pago" | "Pendente" = b.status === "Pago" ? "Pendente" : "Pago"
-      return { ...b, status: nextStatus }
-    })
+  // Quick pay toggle for Contas a Pagar synced with Supabase and localStorage("sharkconsig_bills")
+  const handleToggleBillPaid = async (billId: string) => {
+    const target = bills.find((b) => b.id === billId)
+    if (!target) return
+    const today = startOfDay(new Date())
+    const due = target.data_vencimento ? startOfDay(new Date(target.data_vencimento)) : today
+    const unpayStatus: "Pendente" | "Atrasado" = !isNaN(due.getTime()) && isBefore(due, today) ? "Atrasado" : "Pendente"
+    const nextStatus: BillRecord["status"] = target.status === "Pago" ? unpayStatus : "Pago"
+
+    const updated = bills.map((b) => (b.id === billId ? { ...b, status: nextStatus } : b))
     setBills(updated)
     if (typeof window !== "undefined") {
       localStorage.setItem(STORAGE_KEYS.BILLS, JSON.stringify(updated))
       window.dispatchEvent(new Event("storage"))
+    }
+    if (supabaseBillsTableAvailableRef.current !== false) {
+      try {
+        await supabase
+          .from("financeiro_contas_a_pagar")
+          .update({ status: nextStatus })
+          .eq("id", billId)
+      } catch {}
     }
     toast.success("Status da despesa atualizado em Contas a Pagar e no Fluxo de Caixa!")
   }

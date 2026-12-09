@@ -1,11 +1,12 @@
 "use client"
 
-import React, { useState, useEffect } from "react"
+import React, { useState, useEffect, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Header } from "@/components/layout/header"
+import { supabase } from "@/lib/supabase"
 import { useAuth } from "@/context/auth-context"
 import { useSidebar } from "@/context/sidebar-context"
 import { format, isBefore, isAfter, startOfDay } from "date-fns"
@@ -25,7 +26,11 @@ import {
   Eye,
   Loader2,
   Calendar,
-  DollarSign
+  DollarSign,
+  Pencil,
+  Check,
+  X,
+  Settings2
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { toast } from "react-hot-toast"
@@ -43,7 +48,7 @@ interface Bill {
   created_at: string
 }
 
-const CATEGORIES = [
+const DEFAULT_CATEGORIES = [
   "Sistemas / Softwares",
   "Aluguel / Infraestrutura",
   "Comissões / Repasses",
@@ -52,6 +57,8 @@ const CATEGORIES = [
   "Impostos / Contador",
   "Outros"
 ]
+
+const CATEGORIES_STORAGE_KEY = "sharkconsig_bill_categories"
 
 export default function ContasAPagarPage() {
   const { perfil, isAdmin, isDeveloper, isOperational } = useAuth()
@@ -82,95 +89,364 @@ export default function ContasAPagarPage() {
   const [startDate, setStartDate] = useState("")
   const [endDate, setEndDate] = useState("")
 
+  const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES)
+
   // Add bill form state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [fornecedor, setFornecedor] = useState("")
   const [valor, setValor] = useState("")
   const [dataVencimento, setDataVencimento] = useState("")
-  const [categoria, setCategoria] = useState(CATEGORIES[0])
+  const [categoria, setCategoria] = useState(DEFAULT_CATEGORIES[0])
   const [observacoes, setObservacoes] = useState("")
 
-  // Load from LocalStorage
-  useEffect(() => {
-    const stored = localStorage.getItem("sharkconsig_bills")
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored) as Bill[]
-        
-        // Auto-check overdue statuses on load
-        const today = startOfDay(new Date())
-        const updated = parsed.map(b => {
-          if (b.status === "Pendente") {
-            const due = startOfDay(new Date(b.data_vencimento))
-            if (isBefore(due, today)) {
-              return { ...b, status: "Atrasado" as const }
-            }
-          }
-          return b
-        })
-        setBills(updated)
-        localStorage.setItem("sharkconsig_bills", JSON.stringify(updated))
-      } catch (err) {
-        console.error("Erro ao carregar contas pagas:", err)
-      }
-    } else {
-      // Seed initial dummy data for better UI demonstration
-      const dummyBills: Bill[] = [
-        {
-          id: "bill-1",
-          fornecedor: "Supabase Cloud Hosting",
-          valor: 1530.00,
-          data_vencimento: format(new Date(), "yyyy-MM-15"),
-          categoria: "Sistemas / Softwares",
-          status: "Pago",
-          observacoes: "Cobrança mensal no cartão corporativo.",
-          created_at: new Date().toISOString()
-        },
-        {
-          id: "bill-2",
-          fornecedor: "Aluguel Escritório Central",
-          valor: 4200.00,
-          data_vencimento: format(new Date(), "yyyy-MM-10"),
-          categoria: "Aluguel / Infraestrutura",
-          status: "Pago",
-          observacoes: "Referente ao mezanino comercial.",
-          created_at: new Date().toISOString()
-        },
-        {
-          id: "bill-3",
-          fornecedor: "Google Ads Workspace Campaign",
-          valor: 3500.00,
-          data_vencimento: format(new Date(Date.now() + 86400000 * 5), "yyyy-MM-dd"), // 5 days from now
-          categoria: "Marketing / Tráfego",
-          status: "Pendente",
-          observacoes: "Investimento em leads do SIAPE e INSS.",
-          created_at: new Date().toISOString()
-        },
-        {
-          id: "bill-4",
-          fornecedor: "Licença Telefonia VoIP",
-          valor: 850.00,
-          data_vencimento: format(new Date(Date.now() - 86400000 * 2), "yyyy-MM-dd"), // Overdue
-          categoria: "Sistemas / Softwares",
-          status: "Atrasado",
-          observacoes: "Fatura em atraso. Necessário pagar para evitar suspensão dos ramais.",
-          created_at: new Date().toISOString()
-        }
-      ]
-      setBills(dummyBills)
-      localStorage.setItem("sharkconsig_bills", JSON.stringify(dummyBills))
-    }
-    setIsLoading(false)
-  }, [])
+  // Track Supabase table availability to avoid repeated failed queries if migration is pending
+  const supabaseBillsTableRef = useRef<boolean | null>(null)
+  const supabaseCategoriesTableRef = useRef<boolean | null>(null)
+
+  // Category manager state
+  const [isManagingCategories, setIsManagingCategories] = useState(false)
+  const [newCategoryName, setNewCategoryName] = useState("")
+  const [editingCategoryOriginal, setEditingCategoryOriginal] = useState<string | null>(null)
+  const [editingCategoryValue, setEditingCategoryValue] = useState("")
 
   // Save utility helper
-  const saveBills = (newBills: Bill[]) => {
+  const saveBillsLocal = (newBills: Bill[]) => {
     setBills(newBills)
-    localStorage.setItem("sharkconsig_bills", JSON.stringify(newBills))
+    if (typeof window !== "undefined") {
+      localStorage.setItem("sharkconsig_bills", JSON.stringify(newBills))
+      window.dispatchEvent(new Event("contas_pagar_updated"))
+    }
+  }
+
+  const saveCategoriesLocal = (nextCats: string[]) => {
+    setCategories(nextCats)
+    if (typeof window !== "undefined") {
+      localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(nextCats))
+    }
+  }
+
+  // Load from local cache first and synchronize with Supabase
+  useEffect(() => {
+    let isMounted = true
+
+    const normalizeOverdue = (list: Bill[]): { normalized: Bill[]; becameOverdueIds: string[] } => {
+      const today = startOfDay(new Date())
+      const becameOverdueIds: string[] = []
+      const normalized = list.map((b) => {
+        if (b.status === "Pendente" && b.data_vencimento) {
+          const due = startOfDay(new Date(b.data_vencimento))
+          if (!isNaN(due.getTime()) && isBefore(due, today)) {
+            becameOverdueIds.push(b.id)
+            return { ...b, status: "Atrasado" as const }
+          }
+        }
+        return b
+      })
+      return { normalized, becameOverdueIds }
+    }
+
+    const loadInitialAndSync = async () => {
+      let localCats: string[] = DEFAULT_CATEGORIES
+      const storedCats = typeof window !== "undefined" ? localStorage.getItem(CATEGORIES_STORAGE_KEY) : null
+      if (storedCats) {
+        try {
+          const parsedCats = JSON.parse(storedCats)
+          if (Array.isArray(parsedCats) && parsedCats.length > 0) {
+            const cleanCats = parsedCats.map((c) => String(c).trim()).filter(Boolean)
+            if (cleanCats.length > 0) {
+              localCats = cleanCats
+              if (isMounted) {
+                setCategories(cleanCats)
+                setCategoria(cleanCats[0])
+              }
+            }
+          }
+        } catch (err) {
+          console.error("Erro ao carregar categorias locais:", err)
+        }
+      } else if (typeof window !== "undefined") {
+        localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(DEFAULT_CATEGORIES))
+      }
+
+      let localBills: Bill[] = []
+      const storedBills = typeof window !== "undefined" ? localStorage.getItem("sharkconsig_bills") : null
+      if (storedBills) {
+        try {
+          const parsed = JSON.parse(storedBills) as Bill[]
+          if (Array.isArray(parsed)) {
+            const { normalized } = normalizeOverdue(parsed)
+            localBills = normalized
+            if (isMounted) {
+              setBills(normalized)
+              localStorage.setItem("sharkconsig_bills", JSON.stringify(normalized))
+            }
+          }
+        } catch (err) {
+          console.error("Erro ao carregar contas a pagar locais:", err)
+        }
+      }
+
+      try {
+        const [billsRes, catsRes] = await Promise.all([
+          supabase
+            .from("financeiro_contas_a_pagar")
+            .select("id, fornecedor, valor, data_vencimento, categoria, status, observacoes, created_at")
+            .order("data_vencimento", { ascending: false }),
+          supabase
+            .from("financeiro_contas_a_pagar_categorias")
+            .select("id, nome, ordem")
+            .order("ordem", { ascending: true })
+            .order("created_at", { ascending: true })
+        ])
+
+        if (!isMounted) return
+
+        if (!billsRes.error && Array.isArray(billsRes.data)) {
+          supabaseBillsTableRef.current = true
+          const mappedBills: Bill[] = billsRes.data.map((r: any) => ({
+            id: String(r.id),
+            fornecedor: String(r.fornecedor || ""),
+            valor: Number(r.valor || 0),
+            data_vencimento: r.data_vencimento ? String(r.data_vencimento).slice(0, 10) : "",
+            categoria: String(r.categoria || "Outros"),
+            status: (r.status || "Pendente") as Bill["status"],
+            observacoes: r.observacoes || "",
+            created_at: r.created_at || new Date().toISOString()
+          }))
+
+          const alreadyMigratedBills =
+            typeof window !== "undefined" && localStorage.getItem("sharkconsig_bills_migrated_v1") === "1"
+          const dbBillIds = new Set(mappedBills.map((b) => b.id))
+          const missingLocalBills = !alreadyMigratedBills
+            ? localBills.filter((b) => !dbBillIds.has(b.id))
+            : []
+
+          if (missingLocalBills.length > 0) {
+            const payload = missingLocalBills.map((b) => ({
+              id: b.id,
+              fornecedor: b.fornecedor,
+              valor: Number(b.valor || 0),
+              data_vencimento: b.data_vencimento,
+              categoria: b.categoria,
+              status: b.status,
+              observacoes: b.observacoes || null,
+              created_at: b.created_at || new Date().toISOString()
+            }))
+            const { error: migrateErr } = await supabase
+              .from("financeiro_contas_a_pagar")
+              .upsert(payload, { onConflict: "id" })
+            if (migrateErr) {
+              console.error("Erro ao migrar contas a pagar locais para o banco:", migrateErr.message)
+            } else {
+              if (typeof window !== "undefined") {
+                localStorage.setItem("sharkconsig_bills_migrated_v1", "1")
+              }
+              toast.success(`${missingLocalBills.length} despesa(s) sincronizada(s) com o banco de dados!`)
+            }
+          } else if (typeof window !== "undefined" && billsRes.data.length > 0) {
+            localStorage.setItem("sharkconsig_bills_migrated_v1", "1")
+          }
+
+          const combinedBills = [...mappedBills, ...missingLocalBills]
+          if (combinedBills.length > 0) {
+            const { normalized, becameOverdueIds } = normalizeOverdue(combinedBills)
+            saveBillsLocal(normalized)
+
+            if (becameOverdueIds.length > 0) {
+              await supabase
+                .from("financeiro_contas_a_pagar")
+                .update({ status: "Atrasado" })
+                .in("id", becameOverdueIds)
+            }
+          }
+        } else if (billsRes.error) {
+          supabaseBillsTableRef.current = false
+          console.warn("Tabela financeiro_contas_a_pagar indisponível:", billsRes.error.message)
+        }
+
+        if (!catsRes.error && Array.isArray(catsRes.data)) {
+          supabaseCategoriesTableRef.current = true
+          const dbCats = catsRes.data.map((c: any) => String(c.nome).trim()).filter(Boolean)
+          const alreadyMigratedCats =
+            typeof window !== "undefined" && localStorage.getItem("sharkconsig_bill_categories_migrated_v1") === "1"
+          const dbCatLower = new Set(dbCats.map((c) => c.toLowerCase()))
+          const missingLocalCats = !alreadyMigratedCats
+            ? localCats.filter((c) => !dbCatLower.has(c.toLowerCase()))
+            : []
+
+          if (missingLocalCats.length > 0) {
+            const catPayload = missingLocalCats.map((nome, idx) => ({
+              id: `cat-${dbCats.length + idx + 1}-${Date.now()}`,
+              nome,
+              ordem: dbCats.length + idx + 1
+            }))
+            const { error: catMigErr } = await supabase
+              .from("financeiro_contas_a_pagar_categorias")
+              .upsert(catPayload, { onConflict: "nome" })
+            if (!catMigErr && typeof window !== "undefined") {
+              localStorage.setItem("sharkconsig_bill_categories_migrated_v1", "1")
+            }
+          } else if (typeof window !== "undefined" && dbCats.length > 0) {
+            localStorage.setItem("sharkconsig_bill_categories_migrated_v1", "1")
+          }
+
+          const finalCats = [...dbCats, ...missingLocalCats]
+          if (finalCats.length > 0) {
+            saveCategoriesLocal(finalCats)
+            setCategoria((prev) => (finalCats.includes(prev) ? prev : finalCats[0]))
+          }
+        } else if (catsRes.error) {
+          supabaseCategoriesTableRef.current = false
+        }
+      } catch (err) {
+        console.error("Erro ao sincronizar Contas a Pagar com o banco de dados:", err)
+      } finally {
+        if (isMounted) setIsLoading(false)
+      }
+    }
+
+    loadInitialAndSync()
+    return () => {
+      isMounted = false
+    }
+  }, [])
+
+  const handleAddCategory = async () => {
+    const trimmed = newCategoryName.trim()
+    if (!trimmed) {
+      toast.error("Informe o nome da nova categoria.")
+      return
+    }
+    const alreadyExists = categories.some((c) => c.toLowerCase() === trimmed.toLowerCase())
+    if (alreadyExists) {
+      toast.error("Essa categoria já existe.")
+      return
+    }
+    const nextCats = [...categories, trimmed]
+    saveCategoriesLocal(nextCats)
+    setCategoria(trimmed)
+    setNewCategoryName("")
+
+    if (supabaseCategoriesTableRef.current !== false) {
+      try {
+        const { error } = await supabase.from("financeiro_contas_a_pagar_categorias").insert({
+          id: `cat-${Date.now()}`,
+          nome: trimmed,
+          ordem: nextCats.length
+        })
+        if (error) {
+          console.error("Erro ao salvar categoria no banco:", error.message)
+          toast.error("Categoria salva localmente, mas houve falha ao gravar no banco.")
+          return
+        }
+        supabaseCategoriesTableRef.current = true
+      } catch (err) {
+        console.error("Erro ao salvar categoria:", err)
+      }
+    }
+    toast.success(`Categoria "${trimmed}" adicionada!`)
+  }
+
+  const handleStartEditCategory = (cat: string) => {
+    setEditingCategoryOriginal(cat)
+    setEditingCategoryValue(cat)
+  }
+
+  const handleSaveEditCategory = async () => {
+    if (!editingCategoryOriginal) return
+    const originalName = editingCategoryOriginal
+    const trimmed = editingCategoryValue.trim()
+    if (!trimmed) {
+      toast.error("O nome da categoria não pode ficar vazio.")
+      return
+    }
+    const duplicate = categories.some(
+      (c) => c !== originalName && c.toLowerCase() === trimmed.toLowerCase()
+    )
+    if (duplicate) {
+      toast.error("Já existe outra categoria com esse nome.")
+      return
+    }
+
+    const nextCats = categories.map((c) => (c === originalName ? trimmed : c))
+    saveCategoriesLocal(nextCats)
+
+    if (categoria === originalName) {
+      setCategoria(trimmed)
+    }
+    if (selectedCategoryFilter === originalName) {
+      setSelectedCategoryFilter(trimmed)
+    }
+
+    const hasAffectedBills = bills.some((b) => b.categoria === originalName)
+    if (hasAffectedBills) {
+      const updatedBills = bills.map((b) =>
+        b.categoria === originalName ? { ...b, categoria: trimmed } : b
+      )
+      saveBillsLocal(updatedBills)
+    }
+
+    setEditingCategoryOriginal(null)
+    setEditingCategoryValue("")
+
+    if (supabaseCategoriesTableRef.current !== false) {
+      try {
+        const { error: catErr } = await supabase
+          .from("financeiro_contas_a_pagar_categorias")
+          .update({ nome: trimmed })
+          .eq("nome", originalName)
+        if (catErr) {
+          console.error("Erro ao atualizar categoria no banco:", catErr.message)
+        }
+        if (hasAffectedBills && supabaseBillsTableRef.current !== false) {
+          await supabase
+            .from("financeiro_contas_a_pagar")
+            .update({ categoria: trimmed })
+            .eq("categoria", originalName)
+        }
+      } catch (err) {
+        console.error("Erro ao sincronizar edição de categoria:", err)
+      }
+    }
+    toast.success("Categoria atualizada!")
+  }
+
+  const handleDeleteCategory = async (catToDelete: string) => {
+    if (categories.length <= 1) {
+      toast.error("É necessário manter pelo menos uma categoria.")
+      return
+    }
+    const nextCats = categories.filter((c) => c !== catToDelete)
+    saveCategoriesLocal(nextCats)
+    if (categoria === catToDelete) {
+      setCategoria(nextCats[0])
+    }
+    if (selectedCategoryFilter === catToDelete) {
+      setSelectedCategoryFilter("TODOS")
+    }
+    if (editingCategoryOriginal === catToDelete) {
+      setEditingCategoryOriginal(null)
+      setEditingCategoryValue("")
+    }
+
+    if (supabaseCategoriesTableRef.current !== false) {
+      try {
+        const { error } = await supabase
+          .from("financeiro_contas_a_pagar_categorias")
+          .delete()
+          .eq("nome", catToDelete)
+        if (error) {
+          console.error("Erro ao remover categoria no banco:", error.message)
+        }
+      } catch (err) {
+        console.error("Erro ao excluir categoria:", err)
+      }
+    }
+    toast.success(`Categoria "${catToDelete}" removida.`)
   }
 
   // Handle Form Submission
-  const handleAddBill = (e: React.FormEvent) => {
+  const handleAddBill = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!fornecedor || !valor || !dataVencimento) {
       toast.error("Preencha todos os campos obrigatórios.")
@@ -199,35 +475,99 @@ export default function ContasAPagarPage() {
     }
 
     const updated = [newBill, ...bills]
-    saveBills(updated)
+    saveBillsLocal(updated)
+
+    if (supabaseBillsTableRef.current !== false) {
+      try {
+        const { error } = await supabase.from("financeiro_contas_a_pagar").insert({
+          id: newBill.id,
+          fornecedor: newBill.fornecedor,
+          valor: newBill.valor,
+          data_vencimento: newBill.data_vencimento,
+          categoria: newBill.categoria,
+          status: newBill.status,
+          observacoes: newBill.observacoes || null,
+          created_at: newBill.created_at
+        })
+        if (error) {
+          console.error("Erro ao salvar despesa no banco de dados:", error.message)
+          toast.error("Despesa salva localmente, mas houve erro ao registrar no banco de dados.")
+        } else {
+          supabaseBillsTableRef.current = true
+          toast.success("Conta a pagar registrada no banco de dados!")
+        }
+      } catch (err) {
+        console.error("Erro ao inserir despesa:", err)
+        toast.error("Falha ao sincronizar despesa com o banco.")
+      }
+    } else {
+      toast.success("Conta a pagar registrada!")
+    }
+
     setIsAddModalOpen(false)
-    toast.success("Conta a pagar registrada com sucesso!")
     
     // Clear form
     setFornecedor("")
     setValor("")
     setDataVencimento("")
-    setCategoria(CATEGORIES[0])
+    setCategoria(categories[0] || DEFAULT_CATEGORIES[0])
     setObservacoes("")
+    setIsManagingCategories(false)
+    setEditingCategoryOriginal(null)
+    setNewCategoryName("")
   }
 
   // Toggle paid status
-  const handleToggleStatus = (id: string) => {
-    const updated = bills.map(b => {
-      if (b.id === id) {
-        const nextStatus = b.status === "Pago" ? "Pendente" : "Pago"
-        return { ...b, status: nextStatus as "Pago" | "Pendente" }
+  const handleToggleStatus = async (id: string) => {
+    const target = bills.find((b) => b.id === id)
+    if (!target) return
+
+    const today = startOfDay(new Date())
+    const due = target.data_vencimento ? startOfDay(new Date(target.data_vencimento)) : today
+    const unpayStatus: "Pendente" | "Atrasado" = !isNaN(due.getTime()) && isBefore(due, today) ? "Atrasado" : "Pendente"
+    const nextStatus: Bill["status"] = target.status === "Pago" ? unpayStatus : "Pago"
+
+    const updated = bills.map((b) => (b.id === id ? { ...b, status: nextStatus } : b))
+    saveBillsLocal(updated)
+
+    if (supabaseBillsTableRef.current !== false) {
+      try {
+        const { error } = await supabase
+          .from("financeiro_contas_a_pagar")
+          .update({ status: nextStatus })
+          .eq("id", id)
+        if (error) {
+          console.error("Erro ao atualizar status no banco:", error.message)
+          toast.error("Erro ao atualizar status no banco de dados.")
+          return
+        }
+      } catch (err) {
+        console.error("Erro ao atualizar status:", err)
       }
-      return b
-    })
-    saveBills(updated)
+    }
     toast.success("Status de pagamento atualizado!")
   }
 
   // Delete bill
-  const handleDeleteBill = (id: string) => {
+  const handleDeleteBill = async (id: string) => {
     const updated = bills.filter(b => b.id !== id)
-    saveBills(updated)
+    saveBillsLocal(updated)
+
+    if (supabaseBillsTableRef.current !== false) {
+      try {
+        const { error } = await supabase
+          .from("financeiro_contas_a_pagar")
+          .delete()
+          .eq("id", id)
+        if (error) {
+          console.error("Erro ao remover despesa no banco:", error.message)
+          toast.error("Erro ao remover despesa do banco de dados.")
+          return
+        }
+      } catch (err) {
+        console.error("Erro ao deletar despesa:", err)
+      }
+    }
     toast.success("Conta removida do painel.")
   }
 
@@ -445,7 +785,7 @@ export default function ContasAPagarPage() {
                   className="h-[38px] w-full text-[11px] border border-slate-200 rounded-lg bg-white px-3 focus:outline-none focus:ring-1 focus:ring-slate-300 font-medium text-slate-800 transition-colors"
                 >
                   <option value="TODOS">TODAS AS CATEGORIAS</option>
-                  {CATEGORIES.map(c => (
+                  {Array.from(new Set([...categories, ...bills.map(b => b.categoria).filter(Boolean)])).map(c => (
                     <option key={c} value={c}>{c.toUpperCase()}</option>
                   ))}
                 </select>
@@ -478,7 +818,7 @@ export default function ContasAPagarPage() {
 
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-slate-100">
               <span className="text-[11px] font-black text-slate-500 uppercase tracking-widest">
-                Ledger Corporativo Local persistido no navegador
+                Sincronizado com o Banco de Dados (Supabase)
               </span>
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <Button
@@ -643,14 +983,19 @@ export default function ContasAPagarPage() {
       {/* Adding Bill Modal popup */}
       {isAddModalOpen && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[220] p-4">
-          <Card className="w-full max-w-md bg-white rounded-2xl overflow-hidden shadow-2xl border border-slate-100">
+          <Card className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-slate-100">
             <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
               <div>
                 <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">ADMINISTRATIVO</span>
                 <h3 className="text-sm font-black uppercase tracking-wide">Lançar Nova Despesa</h3>
               </div>
               <button 
-                onClick={() => setIsAddModalOpen(false)}
+                type="button"
+                onClick={() => {
+                  setIsAddModalOpen(false)
+                  setIsManagingCategories(false)
+                  setEditingCategoryOriginal(null)
+                }}
                 className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
               >
                 ✕
@@ -702,19 +1047,155 @@ export default function ContasAPagarPage() {
                 </div>
               </div>
 
-              {/* Category selector */}
-              <div className="space-y-1">
-                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Categoria de Despesa</label>
+              {/* Category selector + inline category manager */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                    Categoria de Despesa
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsManagingCategories((prev) => !prev)
+                      setEditingCategoryOriginal(null)
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer",
+                      isManagingCategories
+                        ? "bg-[#171717] text-white"
+                        : "bg-slate-100 hover:bg-slate-200 text-slate-600"
+                    )}
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    {isManagingCategories ? "Fechar" : "Gerenciar"}
+                  </button>
+                </div>
+
                 <select
                   id="modal-pagar-category"
                   value={categoria}
                   onChange={(e) => setCategoria(e.target.value)}
                   className="h-10 w-full text-xs border border-slate-200 rounded-lg bg-white px-3 focus:outline-none focus:ring-1 focus:ring-primary font-bold text-slate-600"
                 >
-                  {CATEGORIES.map(c => (
-                    <option key={c} value={c}>{c}</option>
+                  {categories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
                   ))}
                 </select>
+
+                {isManagingCategories && (
+                  <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        type="text"
+                        placeholder="Nova categoria..."
+                        value={newCategoryName}
+                        onChange={(e) => setNewCategoryName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            handleAddCategory()
+                          }
+                        }}
+                        className="h-8 text-xs bg-white border-slate-200 rounded-lg font-medium text-slate-800"
+                      />
+                      <Button
+                        type="button"
+                        onClick={handleAddCategory}
+                        className="h-8 px-3 bg-[#171717] hover:bg-[#171717]/90 text-white text-[10px] font-black uppercase tracking-wider rounded-lg shrink-0 cursor-pointer gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Adicionar
+                      </Button>
+                    </div>
+
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                      {categories.map((cat) => {
+                        const isEditing = editingCategoryOriginal === cat
+                        return (
+                          <div
+                            key={cat}
+                            className="flex items-center justify-between gap-2 bg-white border border-slate-200/80 rounded-lg px-2.5 py-1.5"
+                          >
+                            {isEditing ? (
+                              <>
+                                <input
+                                  type="text"
+                                  value={editingCategoryValue}
+                                  onChange={(e) => setEditingCategoryValue(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault()
+                                      e.stopPropagation()
+                                      handleSaveEditCategory()
+                                    } else if (e.key === "Escape") {
+                                      e.preventDefault()
+                                      setEditingCategoryOriginal(null)
+                                    }
+                                  }}
+                                  autoFocus
+                                  className="flex-1 min-w-0 h-6 text-xs font-bold text-slate-800 border border-slate-300 rounded px-2 focus:outline-none focus:ring-1 focus:ring-slate-400"
+                                />
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={handleSaveEditCategory}
+                                    className="p-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer"
+                                    title="Salvar alteração"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCategoryOriginal(null)}
+                                    className="p-1 rounded bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors cursor-pointer"
+                                    title="Cancelar edição"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <span
+                                  onClick={() => setCategoria(cat)}
+                                  className={cn(
+                                    "flex-1 min-w-0 truncate text-xs font-semibold cursor-pointer",
+                                    categoria === cat ? "text-slate-900 font-bold" : "text-slate-600"
+                                  )}
+                                  title="Clique para selecionar esta categoria"
+                                >
+                                  {cat}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditCategory(cat)}
+                                    className="p-1 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                                    title="Editar categoria"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCategory(cat)}
+                                    disabled={categories.length <= 1}
+                                    className="p-1 rounded text-rose-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                    title="Apagar categoria"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Observation note */}
@@ -736,7 +1217,11 @@ export default function ContasAPagarPage() {
                   id="modal-pagar-btn-cancel"
                   type="button"
                   variant="outline"
-                  onClick={() => setIsAddModalOpen(false)}
+                  onClick={() => {
+                    setIsAddModalOpen(false)
+                    setIsManagingCategories(false)
+                    setEditingCategoryOriginal(null)
+                  }}
                   className="h-10 text-[10px] font-black uppercase tracking-widest border-slate-200 hover:bg-slate-100 rounded-lg px-4 cursor-pointer"
                 >
                   Desistir
