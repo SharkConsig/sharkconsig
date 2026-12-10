@@ -4305,6 +4305,7 @@ export default function KanbanPage() {
         { header: "CPF", key: "cpf", width: 18 },
         { header: "Telefone do Cliente", key: "telefone", width: 22 },
         { header: "Valor Operação", key: "valor_operacao", width: 20 },
+        { header: "Valor Produção", key: "valor_producao", width: 20 },
         { header: "Produto/Modalidade", key: "produto_modalidade", width: 26 },
       ]
 
@@ -4369,6 +4370,11 @@ export default function KanbanPage() {
           ? valorNum.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) 
           : (opData.valor || "R$ 0,00")
 
+        const prodNum = Number(opData.numProducao || (t as any).valor_producao || (meta as any).valor_producao || 0)
+        const valorProducaoFormatado = prodNum > 0
+          ? prodNum.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+          : (opData.valorProducao || "R$ 0,00")
+
         const produtoModalidade = 
           (opData.label && opData.label !== "Valor Operação" 
             ? opData.label.toUpperCase() 
@@ -4381,6 +4387,7 @@ export default function KanbanPage() {
           cpf: cpfFull,
           telefone: telFull,
           valor_operacao: valorFormatado,
+          valor_producao: valorProducaoFormatado,
           produto_modalidade: produtoModalidade,
         })
       })
@@ -4404,6 +4411,7 @@ export default function KanbanPage() {
         row.getCell(4).alignment = { vertical: "middle", horizontal: "center" } // CPF
         row.getCell(5).alignment = { vertical: "middle", horizontal: "center" } // Telefone
         row.getCell(6).alignment = { vertical: "middle", horizontal: "right" }  // Valor Operação
+        row.getCell(7).alignment = { vertical: "middle", horizontal: "right" }  // Valor Produção
       })
 
       const buffer = await workbook.xlsx.writeBuffer()
