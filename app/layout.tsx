@@ -1,16 +1,17 @@
 import type { Metadata } from "next"
-import { Geist, Plus_Jakarta_Sans, Montserrat, Outfit, Inter, Figtree } from "next/font/google"
+import type { CSSProperties } from "react"
 import "./globals.css"
 import { AuthProvider } from "@/context/auth-context"
-import { cn } from "@/lib/utils";
 import { Toaster } from "@/components/ui/sonner"
 
-const geist = Geist({subsets:['latin'],variable:'--font-sans'})
-const plusJakarta = Plus_Jakarta_Sans({subsets:['latin'],weight:['500','600','700','800'],variable:'--font-jakarta'})
-const montserrat = Montserrat({subsets:['latin'],weight:['600','700','800','900'],variable:'--font-montserrat'})
-const outfit = Outfit({subsets:['latin'],weight:['500','600','700','800','900'],variable:'--font-outfit'})
-const inter = Inter({subsets:['latin'],weight:['500','600','700','800'],variable:'--font-inter'})
-const figtree = Figtree({subsets:['latin'],weight:['400','500','600','700','800','900'],variable:'--font-figtree'})
+const fontVariables = {
+  "--font-sans": "'Geist', 'Inter', sans-serif",
+  "--font-jakarta": "'Plus Jakarta Sans', sans-serif",
+  "--font-montserrat": "'Montserrat', sans-serif",
+  "--font-outfit": "'Outfit', sans-serif",
+  "--font-inter": "'Inter', sans-serif",
+  "--font-figtree": "'Figtree', sans-serif",
+} as CSSProperties
 
 export const metadata: Metadata = {
   title: "SharkConsig",
@@ -23,8 +24,15 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="pt-BR" className={cn("font-sans", geist.variable, plusJakarta.variable, montserrat.variable, outfit.variable, inter.variable, figtree.variable)} suppressHydrationWarning>
+    <html lang="pt-BR" className="font-sans" style={fontVariables} suppressHydrationWarning>
       <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800;900&family=Geist:wght@400;500;600;700&family=Inter:wght@500;600;700;800&family=Montserrat:wght@600;700;800;900&family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+        />
         <script
           dangerouslySetInnerHTML={{
             __html: `
