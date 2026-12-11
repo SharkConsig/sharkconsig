@@ -831,6 +831,17 @@ export default function PDIPage() {
           tokens: string[]
           avatarUrl: string
         }> = []
+        const perfisById: Record<string, { regime_contratacao?: string; funcao?: string }> = {}
+        const perfisByEmail: Record<string, { regime_contratacao?: string; funcao?: string }> = {}
+        const perfisByName: Record<string, { regime_contratacao?: string; funcao?: string }> = {}
+        const perfisInfoList: Array<{
+          nomeNorm: string
+          usernameNorm: string
+          firstToken: string
+          tokens: string[]
+          regime_contratacao?: string
+          funcao?: string
+        }> = []
         const inactivePerfilIds = new Set<string>()
         const inactivePerfilEmails = new Set<string>()
         const inactivePerfilNames = new Set<string>()
@@ -842,9 +853,36 @@ export default function PDIPage() {
         try {
           const { data: perfisList } = await supabase
             .from("perfis")
-            .select("id, nome, email, avatar_url, username, status")
+            .select("id, nome, email, avatar_url, username, status, regime_contratacao, funcao")
           if (perfisList && Array.isArray(perfisList)) {
             perfisList.forEach((p: any) => {
+              const info = {
+                regime_contratacao: p.regime_contratacao || undefined,
+                funcao: p.funcao || undefined
+              }
+              if (p.id) perfisById[String(p.id)] = info
+              if (p.email) perfisByEmail[p.email.toLowerCase().trim()] = info
+              if (p.nome) {
+                perfisByName[p.nome.toLowerCase().trim()] = info
+                perfisByName[normalizeTextPDI(p.nome)] = info
+              }
+              if (p.username) {
+                perfisByName[p.username.toLowerCase().trim()] = info
+                perfisByName[normalizeTextPDI(p.username)] = info
+              }
+
+              const nomeNorm = normalizeTextPDI(p.nome)
+              const usernameNorm = normalizeTextPDI(p.username)
+              const tokens = extractSignificantTokens(nomeNorm)
+              perfisInfoList.push({
+                nomeNorm,
+                usernameNorm,
+                firstToken: tokens[0] || usernameNorm || "",
+                tokens,
+                regime_contratacao: p.regime_contratacao || undefined,
+                funcao: p.funcao || undefined
+              })
+
               if (p.avatar_url) {
                 if (p.id) avatarsMap[p.id] = p.avatar_url
                 if (p.email) avatarsMap[p.email.toLowerCase().trim()] = p.avatar_url
@@ -856,9 +894,6 @@ export default function PDIPage() {
                   avatarsMap[p.username.toLowerCase().trim()] = p.avatar_url
                   avatarsMap[normalizeTextPDI(p.username)] = p.avatar_url
                 }
-                const nomeNorm = normalizeTextPDI(p.nome)
-                const usernameNorm = normalizeTextPDI(p.username)
-                const tokens = extractSignificantTokens(nomeNorm)
                 perfisComAvatar.push({
                   nomeNorm,
                   usernameNorm,
@@ -876,6 +911,41 @@ export default function PDIPage() {
           }
         } catch (e) {
           // ignore
+        }
+
+        const resolvePerfilInfo = (d: any): { regime_contratacao?: string; funcao?: string } | undefined => {
+          const userIdKey = d.usuario_id ? String(d.usuario_id) : ""
+          const emailKey = (d.email || "").toLowerCase().trim()
+          const nameKey = (d.nome || "").toLowerCase().trim()
+          const nomeNorm = normalizeTextPDI(d.nome)
+
+          if (userIdKey && perfisById[userIdKey]) return perfisById[userIdKey]
+          if (emailKey && perfisByEmail[emailKey]) return perfisByEmail[emailKey]
+          if (nameKey && perfisByName[nameKey]) return perfisByName[nameKey]
+          if (nomeNorm && perfisByName[nomeNorm]) return perfisByName[nomeNorm]
+
+          const colabTokens = extractSignificantTokens(nomeNorm)
+          const firstColab = colabTokens[0] || ""
+          if (!firstColab) return undefined
+
+          for (const p of perfisInfoList) {
+            const firstMatch =
+              p.firstToken === firstColab ||
+              p.usernameNorm === firstColab ||
+              (firstColab.length >= 5 &&
+                (p.firstToken.startsWith(firstColab) ||
+                  firstColab.startsWith(p.firstToken) ||
+                  p.usernameNorm.startsWith(firstColab) ||
+                  firstColab.startsWith(p.usernameNorm)))
+            if (!firstMatch) continue
+
+            const sharedExtraToken = colabTokens
+              .slice(1)
+              .some((t) => p.tokens.slice(1).includes(t))
+            if (sharedExtraToken) return { regime_contratacao: p.regime_contratacao, funcao: p.funcao }
+          }
+
+          return undefined
         }
 
         const resolvePerfilAvatar = (nomeRaw?: string | null): string | undefined => {
@@ -907,6 +977,17 @@ export default function PDIPage() {
           return undefined
         }
 
+        const normalizeEmploymentType = (regime?: string, role?: string): string => {
+          const rNorm = normalizeTextPDI(regime)
+          const fNorm = normalizeTextPDI(role)
+          if (rNorm.includes("estag")) return "Estágio"
+          if (rNorm.includes("clt")) return "CLT"
+          if (rNorm === "pj" || rNorm.includes("pj")) return "PJ"
+          if (regime && regime.trim()) return regime.trim()
+          if (fNorm.includes("estag")) return "Estágio"
+          return "CLT"
+        }
+
         let list: CollaboratorBasic[] = []
 
         if (!error && data && data.length > 0) {
@@ -919,23 +1000,29 @@ export default function PDIPage() {
               (d.usuario_id && inactivePerfilIds.has(String(d.usuario_id))) ||
               (emailNorm && inactivePerfilEmails.has(emailNorm)) ||
               (nomeNorm && inactivePerfilNames.has(nomeNorm))
-            const isPJ = isPJCollaborator(d.regime_contratacao, d.funcao, d.cnpj, d.preferencia_incentivos)
-            const excludedPDI = isExcludedFromPDI(d.nome, d.funcao)
+            const matchedPerfil = resolvePerfilInfo(d)
+            const effectiveRegime = matchedPerfil?.regime_contratacao || d.regime_contratacao
+            const effectiveRole = matchedPerfil?.funcao || d.funcao
+            const isPJ = isPJCollaborator(effectiveRegime, effectiveRole, d.cnpj, d.preferencia_incentivos)
+            const excludedPDI = isExcludedFromPDI(d.nome, effectiveRole)
             return active && !inactiveInPerfis && !isPJ && !excludedPDI
           })
 
           list = validData.map((d: any) => {
-            let parsedEmpType = d.regime_contratacao || ""
+            const matchedPerfil = resolvePerfilInfo(d)
+            const effectiveRole = matchedPerfil?.funcao || d.funcao || "Consultor"
+
+            let metaEmpType = ""
             if (d.preferencia_incentivos && d.preferencia_incentivos.includes('"__meta":true')) {
               try {
                 const parsed = JSON.parse(d.preferencia_incentivos)
-                if (parsed.empType) parsedEmpType = parsed.empType
+                if (parsed.empType) metaEmpType = parsed.empType
               } catch {}
             }
-            if (!parsedEmpType) {
-              if (d.funcao === "Estagiário" || d.funcao === "Estagiário Operacional") parsedEmpType = "Estágio"
-              else parsedEmpType = "CLT"
-            }
+
+            // Prioriza o regime cadastrado em Usuários (perfis), depois hr_colaboradores e fallback pela função
+            const rawRegime = matchedPerfil?.regime_contratacao || d.regime_contratacao || metaEmpType
+            const parsedEmpType = normalizeEmploymentType(rawRegime, effectiveRole)
 
             const emailKey = (d.email || "").toLowerCase().trim()
             const nameKey = (d.nome || "").toLowerCase().trim()
@@ -952,7 +1039,7 @@ export default function PDIPage() {
             return {
               id: String(d.id),
               name: d.nome || "Colaborador",
-              role: d.funcao || "Consultor",
+              role: effectiveRole,
               employmentType: parsedEmpType,
               cnpj: d.cnpj || "",
               avatarUrl: resolvedAvatar,
