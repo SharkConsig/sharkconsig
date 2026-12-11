@@ -34,7 +34,8 @@ import {
   Globe,
   Megaphone,
   UserPlus,
-  Wallet
+  Wallet,
+  Award
 } from "lucide-react"
 import { useSidebar } from "@/context/sidebar-context"
 
@@ -188,6 +189,12 @@ const allMenuItems = [
         name: "ENTREVISTAS", 
         href: "/entrevistas", 
         icon: Calendar, 
+        roles: ["Recursos Humanos", "Administrador", "Desenvolvedor"] 
+      },
+      { 
+        name: "BANCO DE APROVADOS", 
+        href: "/banco-aprovados", 
+        icon: Award, 
         roles: ["Recursos Humanos", "Administrador", "Desenvolvedor"] 
       },
       { 

@@ -90,6 +90,8 @@ export default function BancoTalentosPage() {
   
   // Detail Modal State
   const [selectedCandidate, setSelectedCandidate] = useState<TalentCandidate | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
+  const [promoteTarget, setPromoteTarget] = useState<TalentCandidate | null>(null)
   
   // Filters State
   const [searchQuery, setSearchQuery] = useState("")
@@ -256,8 +258,8 @@ export default function BancoTalentosPage() {
 
   const handleSaveCandidate = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!formData.nome || !formData.email || !formData.telefone) {
-      toast.error("Por gentileza, preencha os dados obrigatórios do candidato (Nome, Email e Telefone).")
+    if (!formData.nome || !formData.telefone) {
+      toast.error("Por gentileza, preencha os dados obrigatórios do candidato (Nome e Telefone).")
       return
     }
 
@@ -398,8 +400,14 @@ export default function BancoTalentosPage() {
     resetForm()
   }
 
-  const handleDeleteCandidate = async (id: string, name: string) => {
-    if (!confirm(`Deseja realmente remover o candidato ${name} permanentemente?`)) return
+  const handleDeleteCandidate = (id: string, name: string) => {
+    setDeleteTarget({ id, name })
+  }
+
+  const confirmDeleteCandidate = async () => {
+    if (!deleteTarget) return
+    const { id } = deleteTarget
+    setDeleteTarget(null)
 
     const updatedList = talents.filter(t => t.id !== id)
     setTalents(updatedList)
@@ -430,8 +438,14 @@ export default function BancoTalentosPage() {
     }
   }
 
-  const handlePromoteToInterview = async (candidate: TalentCandidate) => {
-    if (!confirm(`Deseja promover o candidato ${candidate.nome} de volta para as ENTREVISTAS/LIGAÇÕES no calendário ativo?`)) return
+  const handlePromoteToInterview = (candidate: TalentCandidate) => {
+    setPromoteTarget(candidate)
+  }
+
+  const confirmPromoteToInterview = async () => {
+    if (!promoteTarget) return
+    const candidate = promoteTarget
+    setPromoteTarget(null)
 
     // Pre-fill fields for recruitment tracking
     const interviewId = `int-${Date.now()}`
@@ -615,7 +629,7 @@ export default function BancoTalentosPage() {
             <h3 className="text-[10px] font-extrabold text-slate-700 uppercase tracking-widest">Painel Inteligente de Filtros</h3>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3.5 items-end">
             {/* Search Input */}
             <div className="relative">
               <Input
@@ -939,30 +953,6 @@ export default function BancoTalentosPage() {
                           />
                         </div>
                         <div className="flex flex-col gap-1.5">
-                          <label className="text-[9px] font-extrabold text-slate-500 uppercase tracking-widest pl-1">Pronomes / Nome Social</label>
-                          <Input
-                            type="text"
-                            value={formData.pronome || ""}
-                            onChange={(e) => setFormData({...formData, pronome: e.target.value})}
-                            placeholder="Ex: Ele/Dele ou Ela/Dela"
-                            className="h-10 text-xs border-slate-200 rounded-lg placeholder-slate-350"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="flex flex-col gap-1.5">
-                          <label className="text-[9px] font-extrabold text-slate-500 uppercase tracking-widest pl-1">Email Principal *</label>
-                          <Input
-                            type="email"
-                            required
-                            value={formData.email || ""}
-                            onChange={(e) => setFormData({...formData, email: e.target.value})}
-                            placeholder="Ex: gabriel@gmail.com"
-                            className="h-10 text-xs border-slate-200 rounded-lg placeholder-slate-350"
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1.5">
                           <label className="text-[9px] font-extrabold text-slate-500 uppercase tracking-widest pl-1">Telefone / WhatsApp *</label>
                           <Input
                             type="tel"
@@ -1034,28 +1024,6 @@ export default function BancoTalentosPage() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="flex flex-col gap-1.5">
-                          <label className="text-[9px] font-extrabold text-slate-500 uppercase tracking-widest pl-1">Data Conclusão ou Previsão</label>
-                          <Input
-                            type="text"
-                            value={formData.conclusao || ""}
-                            onChange={(e) => setFormData({...formData, conclusao: e.target.value})}
-                            placeholder="Ex: Julho 2026 ou Concluído em 2024"
-                            className="h-10 text-xs border-slate-200 rounded-lg placeholder-slate-350"
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1.5">
-                          <label className="text-[9px] font-extrabold text-slate-500 uppercase tracking-widest pl-1">Idiomas / Proficiência</label>
-                          <Input
-                            type="text"
-                            value={formData.idiomas || ""}
-                            onChange={(e) => setFormData({...formData, idiomas: e.target.value})}
-                            placeholder="Ex: Inglês fluente, Espanhol básico"
-                            className="h-10 text-xs border-slate-200 rounded-lg placeholder-slate-350"
-                          />
-                        </div>
-                      </div>
 
                       <div className="flex flex-col gap-1.5">
                         <label className="text-[9px] font-extrabold text-slate-500 uppercase tracking-widest pl-1">Cursos Complementares / Bootcamp / Certificações</label>
@@ -1157,6 +1125,8 @@ export default function BancoTalentosPage() {
                             <option value="Híbrido">Híbrido</option>
                             <option value="Presencial">Presencial integral</option>
                             <option value="Viagens">Mobilidade / Viagens frequentes</option>
+                            <option value="Estágio Manhã">Estágio Manhã</option>
+                            <option value="Estágio Tarde">Estágio Tarde</option>
                           </select>
                         </div>
                         <div className="flex flex-col gap-1.5">
@@ -1693,6 +1663,106 @@ export default function BancoTalentosPage() {
                 >
                   Fechar Painel
                 </Button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Delete Confirmation Modal */}
+      <AnimatePresence>
+        {deleteTarget && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[250] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl border border-slate-100"
+            >
+              <div className="bg-[#171717] p-5 flex items-center justify-between border-b border-neutral-800">
+                <h3 className="text-xs font-black uppercase tracking-widest text-white flex items-center gap-2">
+                  <Trash2 className="w-4 h-4 text-rose-400" />
+                  Confirmar Exclusão
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  className="p-1 text-slate-400 hover:text-white rounded-lg transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-6 space-y-4">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Deseja realmente remover o candidato <strong className="text-slate-900">{deleteTarget.name}</strong> permanentemente? Esta ação não pode ser desfeita.
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setDeleteTarget(null)}
+                    className="px-4 h-9 text-[10px] font-black uppercase tracking-widest border-slate-200 text-slate-500 rounded-lg"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={confirmDeleteCandidate}
+                    className="px-4 h-9 text-[10px] font-black uppercase tracking-widest bg-rose-600 hover:bg-rose-700 text-white rounded-lg"
+                  >
+                    Excluir
+                  </Button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Promote Confirmation Modal */}
+      <AnimatePresence>
+        {promoteTarget && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[250] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl border border-slate-100"
+            >
+              <div className="bg-[#171717] p-5 flex items-center justify-between border-b border-neutral-800">
+                <h3 className="text-xs font-black uppercase tracking-widest text-white flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-emerald-400" />
+                  Enviar para Entrevistas
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setPromoteTarget(null)}
+                  className="p-1 text-slate-400 hover:text-white rounded-lg transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-6 space-y-4">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Deseja promover o candidato <strong className="text-slate-900">{promoteTarget.nome}</strong> de volta para as ENTREVISTAS/LIGAÇÕES no calendário ativo?
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setPromoteTarget(null)}
+                    className="px-4 h-9 text-[10px] font-black uppercase tracking-widest border-slate-200 text-slate-500 rounded-lg"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={confirmPromoteToInterview}
+                    className="px-4 h-9 text-[10px] font-black uppercase tracking-widest bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg"
+                  >
+                    Confirmar
+                  </Button>
+                </div>
               </div>
             </motion.div>
           </div>
