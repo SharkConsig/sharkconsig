@@ -1171,6 +1171,7 @@ export default function BancoAprovadosPage() {
                             className="h-10 px-3 text-xs text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary/20 cursor-pointer"
                           >
                             <option value="Triagem">Triagem de Currículo</option>
+                            <option value="Ligação com a Talita">Ligação com a Talita</option>
                             <option value="Entrevista RH">Entrevista Inicial com RH</option>
                             <option value="Teste Técnico">Teste Técnico ou Mentalidade</option>
                             <option value="Painel Gestores">Painel de Negócios / Gestores</option>
