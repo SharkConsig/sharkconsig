@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useEffect } from "react"
+import React, { useState, useEffect, useRef } from "react"
 import { Sparkles, X, MessageSquareText, Award } from "lucide-react"
 import { useAuth } from "@/context/auth-context"
 import confetti from "canvas-confetti"
@@ -21,6 +21,7 @@ export function RHMessagePopup() {
   const { perfil, user } = useAuth()
   const [queue, setQueue] = useState<PopupItem[]>([])
   const [canCloseEspecial, setCanCloseEspecial] = useState(false)
+  const scheduledTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const currentPopup = queue[0] || null
 
@@ -71,6 +72,11 @@ export function RHMessagePopup() {
       }
 
       const esp = data.especial
+      if (scheduledTimeoutRef.current) {
+        clearTimeout(scheduledTimeoutRef.current)
+        scheduledTimeoutRef.current = null
+      }
+
       if (esp && (esp.imagem_url || esp.video_url)) {
         candidates.push({
           tipo: 'especial',
@@ -83,6 +89,13 @@ export function RHMessagePopup() {
           updatedAt: esp.updated_at || "",
           prefix: 'especial_msg'
         })
+      } else if (esp?.scheduled_at) {
+        const delayMs = new Date(esp.scheduled_at).getTime() - Date.now() + 500
+        if (delayMs > 0 && delayMs <= 24 * 60 * 60 * 1000) {
+          scheduledTimeoutRef.current = setTimeout(() => {
+            checkMessageFromApi(userId, 'especial')
+          }, delayMs)
+        }
       }
 
       const toShow: PopupItem[] = []
@@ -137,7 +150,13 @@ export function RHMessagePopup() {
       checkMessageFromApi(userId)
     }, 60 * 1000)
 
-    return () => clearInterval(interval)
+    return () => {
+      clearInterval(interval)
+      if (scheduledTimeoutRef.current) {
+        clearTimeout(scheduledTimeoutRef.current)
+        scheduledTimeoutRef.current = null
+      }
+    }
   }, [perfil?.id, user?.id, perfil?.rh_mensagem_destaque])
 
   // Listen for real-time celebration update events (e.g., when RH sends a new message)

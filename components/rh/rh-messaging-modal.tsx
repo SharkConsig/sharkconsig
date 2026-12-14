@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useEffect, useRef } from "react"
-import { MessageSquare, Send, X, Check, Loader2, User, Sparkles, Trash2, Image as ImageIcon, Video, Smartphone, Monitor, Upload, RefreshCw, Move } from "lucide-react"
+import { MessageSquare, Send, X, Check, Loader2, User, Sparkles, Trash2, Image as ImageIcon, Video, Smartphone, Monitor, Upload, RefreshCw, Move, Calendar, Clock } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { supabase } from "@/lib/supabase"
 
@@ -92,15 +92,42 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
   const [message, setMessage] = useState<string>("")
   const [sending, setSending] = useState(false)
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
-  const [activeCommunicado, setActiveCommunicado] = useState<{ mensagem: string; imagem_url: string | null; imagem_orientacao: string; media_tipo?: 'image' | 'video'; video_url?: string | null } | null>(null)
+  const [activeCommunicado, setActiveCommunicado] = useState<{ mensagem: string; imagem_url: string | null; imagem_orientacao: string; media_tipo?: 'image' | 'video'; video_url?: string | null; scheduled_at?: string | null } | null>(null)
   const [loadingCommunicado, setLoadingCommunicado] = useState(false)
 
   // Estado para Anexo de Mídia (Imagem ou Vídeo Stories 9:16 exclusivo da Mensagem Especial)
   const [mediaType, setMediaType] = useState<'image' | 'video'>('image')
   const [selectedVideoFile, setSelectedVideoFile] = useState<File | null>(null)
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null)
+  const [scheduledDate, setScheduledDate] = useState<string>("")
+  const [scheduledTime, setScheduledTime] = useState<string>("")
   const videoInputRef = useRef<HTMLInputElement | null>(null)
   const videoObjectUrlRef = useRef<string | null>(null)
+
+  const formatIsoToLocalInputs = (iso?: string | null) => {
+    if (!iso) return { date: "", time: "" }
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return { date: "", time: "" }
+    const yyyy = d.getFullYear()
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    const dd = String(d.getDate()).padStart(2, '0')
+    const hh = String(d.getHours()).padStart(2, '0')
+    const min = String(d.getMinutes()).padStart(2, '0')
+    return { date: `${yyyy}-${mm}-${dd}`, time: `${hh}:${min}` }
+  }
+
+  const formatIsoToPtBr = (iso?: string | null) => {
+    if (!iso) return ""
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return ""
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    })
+  }
 
   // Estado para Anexo de Imagem (Paisagem 1448x1086 e Vertical 1024x1536 no RH / 1080x1350 no Especial)
   const [selectedImageOriginal, setSelectedImageOriginal] = useState<string | null>(null)
@@ -394,6 +421,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
       fetchUsers()
       setStatusBanner(null)
       setMediaType('image')
+      setScheduledDate("")
+      setScheduledTime("")
       handleRemoveImage()
       handleRemoveVideo()
     }
@@ -496,6 +525,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
     if (!userId) {
       setMessage("")
       setMediaType('image')
+      setScheduledDate("")
+      setScheduledTime("")
       handleRemoveImage()
       handleRemoveVideo()
       return
@@ -509,14 +540,24 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
         const hasMsg = !isEspecial && Boolean(data.mensagem && data.mensagem.trim())
         const hasVideo = isEspecial && data.media_tipo === 'video' && Boolean(data.video_url)
         const hasImg = Boolean(data.imagem_url)
+        const scheduledAt = isEspecial ? (data.scheduled_at || null) : null
         if (hasMsg || hasImg || hasVideo) {
           setActiveCommunicado({
             mensagem: isEspecial ? "" : (data.mensagem || ""),
             imagem_url: hasVideo ? null : (data.imagem_url || null),
             imagem_orientacao: data.imagem_orientacao || 'vertical',
             media_tipo: hasVideo ? 'video' : 'image',
-            video_url: hasVideo ? data.video_url : null
+            video_url: hasVideo ? data.video_url : null,
+            scheduled_at: scheduledAt
           })
+          if (scheduledAt) {
+            const localSched = formatIsoToLocalInputs(scheduledAt)
+            setScheduledDate(localSched.date)
+            setScheduledTime(localSched.time)
+          } else {
+            setScheduledDate("")
+            setScheduledTime("")
+          }
           if (hasMsg) setMessage(data.mensagem.trim())
           if (hasVideo) {
             handleRemoveImage()
@@ -536,6 +577,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
         } else {
           setMessage("")
           setMediaType('image')
+          setScheduledDate("")
+          setScheduledTime("")
           handleRemoveImage()
           handleRemoveVideo()
         }
@@ -556,6 +599,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
     setSelectedUserId("")
     setMessage("")
     setMediaType('image')
+    setScheduledDate("")
+    setScheduledTime("")
     handleRemoveImage()
     handleRemoveVideo()
     setActiveCommunicado(null)
@@ -569,6 +614,7 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
       return
     }
 
+    let scheduledAtIso: string | null = null
     if (isEspecial) {
       if (mediaType === 'video') {
         if (!selectedVideoFile && !videoPreviewUrl) {
@@ -578,6 +624,19 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
       } else if (!processedImageDataUrl) {
         setStatusBanner({ type: 'error', text: 'Anexe uma imagem antes de enviar.' })
         return
+      }
+
+      if (scheduledDate || scheduledTime) {
+        if (!scheduledDate || !scheduledTime) {
+          setStatusBanner({ type: 'error', text: 'Informe a data e o horário completo para programar a publicação.' })
+          return
+        }
+        const scheduledLocal = new Date(`${scheduledDate}T${scheduledTime}:00`)
+        if (Number.isNaN(scheduledLocal.getTime())) {
+          setStatusBanner({ type: 'error', text: 'Data ou horário de programação inválido.' })
+          return
+        }
+        scheduledAtIso = scheduledLocal.toISOString()
       }
     } else if (!message.trim() && !processedImageDataUrl) {
       setStatusBanner({ type: 'error', text: 'Escreva uma mensagem ou anexe uma imagem antes de enviar.' })
@@ -632,7 +691,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
             tipo: "especial",
             media_tipo: "video",
             video_url: signData.publicUrl,
-            video_path: signData.path
+            video_path: signData.path,
+            scheduled_at: scheduledAtIso
           }
         } else {
           finalVideoUrl = videoPreviewUrl
@@ -640,7 +700,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
             usuario_id: selectedUserId,
             tipo: "especial",
             media_tipo: "video",
-            video_url: videoPreviewUrl
+            video_url: videoPreviewUrl,
+            scheduled_at: scheduledAtIso
           }
         }
       } else if (isEspecial) {
@@ -650,7 +711,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
           imagem_base64: processedImageDataUrl || "",
           orientacao: orientation,
           tipo: "especial",
-          media_tipo: "image"
+          media_tipo: "image",
+          scheduled_at: scheduledAtIso
         }
       }
 
@@ -674,11 +736,17 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
         imagem_url: (isEspecial && mediaType === 'video') ? null : (data.imagem_url || processedImageDataUrl || null),
         imagem_orientacao: orientation,
         media_tipo: isEspecial ? mediaType : 'image',
-        video_url: (isEspecial && mediaType === 'video') ? finalVideoUrl : null
+        video_url: (isEspecial && mediaType === 'video') ? finalVideoUrl : null,
+        scheduled_at: scheduledAtIso
       })
+      const isFutureSchedule = Boolean(scheduledAtIso && new Date(scheduledAtIso).getTime() > Date.now())
       setStatusBanner({
         type: 'success',
-        text: isEspecial ? 'Mensagem Especial enviada com sucesso!' : 'Mensagem enviada com sucesso!'
+        text: isEspecial
+          ? (isFutureSchedule
+            ? `Mensagem Especial programada para ${formatIsoToPtBr(scheduledAtIso)}!`
+            : 'Mensagem Especial enviada com sucesso!')
+          : 'Mensagem enviada com sucesso!'
       })
 
       window.dispatchEvent(new CustomEvent("shark_hr_celebration_updated", { detail: { tipo: mode } }))
@@ -713,6 +781,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
       if (res.ok) {
         setMessage("")
         setMediaType('image')
+        setScheduledDate("")
+        setScheduledTime("")
         handleRemoveImage()
         handleRemoveVideo()
         setActiveCommunicado(null)
@@ -757,6 +827,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
 
       setMessage("")
       setMediaType('image')
+      setScheduledDate("")
+      setScheduledTime("")
       handleRemoveImage()
       handleRemoveVideo()
       setActiveCommunicado(null)
@@ -858,10 +930,16 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
               <div className="space-y-0.5 min-w-0">
                 <p className="font-extrabold text-amber-950 dark:text-amber-200 text-[11px] uppercase tracking-wide flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <span>{isEspecial ? "Mensagem Especial Ativa no Dashboard deste Colaborador" : "Comunicado Ativo no Dashboard deste Colaborador"}</span>
+                  <span>
+                    {isEspecial
+                      ? (activeCommunicado?.scheduled_at && new Date(activeCommunicado.scheduled_at).getTime() > Date.now()
+                        ? "Mensagem Especial Programada para este Colaborador"
+                        : "Mensagem Especial Ativa no Dashboard deste Colaborador")
+                      : "Comunicado Ativo no Dashboard deste Colaborador"}
+                  </span>
                 </p>
                 <p className="text-amber-900 dark:text-amber-300 text-xs italic truncate">
-                  &ldquo;{(!isEspecial && (activeCommunicado?.mensagem || selectedUser.rh_mensagem_destaque)) || (isEspecial && activeCommunicado?.media_tipo === 'video' && activeCommunicado?.video_url ? 'Vídeo Stories (9:16) ativo' : 'Imagem comemorativa ativa')}&rdquo;
+                  &ldquo;{(!isEspecial && (activeCommunicado?.mensagem || selectedUser.rh_mensagem_destaque)) || (isEspecial && activeCommunicado?.media_tipo === 'video' && activeCommunicado?.video_url ? 'Vídeo Stories (9:16)' : 'Imagem comemorativa')}{isEspecial && activeCommunicado?.scheduled_at ? ` • Programado para ${formatIsoToPtBr(activeCommunicado.scheduled_at)}` : (isEspecial ? ' ativa' : '')}&rdquo;
                   {!isEspecial && activeCommunicado?.imagem_url && ' (+ imagem anexa)'}
                 </p>
               </div>
@@ -1180,6 +1258,73 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
               </>
             )}
           </div>
+
+          {isEspecial && (
+            <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-amber-500" />
+                  Programar Data e Horário de Exibição (Opcional):
+                </label>
+                {(scheduledDate || scheduledTime) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScheduledDate("")
+                      setScheduledTime("")
+                    }}
+                    disabled={sending}
+                    className="text-[11px] font-bold text-slate-500 hover:text-slate-900 dark:hover:text-white underline cursor-pointer transition-colors"
+                  >
+                    Limpar agendamento
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                    <Calendar className="w-3 h-3 text-slate-400" />
+                    Data:
+                  </label>
+                  <input
+                    type="date"
+                    min={new Date().toLocaleDateString('en-CA')}
+                    value={scheduledDate}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setScheduledDate(val)
+                      if (val && !scheduledTime) {
+                        setScheduledTime("09:00")
+                      }
+                    }}
+                    disabled={sending}
+                    className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#0F172B] dark:focus:ring-amber-500 transition-all disabled:opacity-50"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-slate-400" />
+                    Horário:
+                  </label>
+                  <input
+                    type="time"
+                    value={scheduledTime}
+                    onChange={(e) => setScheduledTime(e.target.value)}
+                    disabled={sending}
+                    className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#0F172B] dark:focus:ring-amber-500 transition-all disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {scheduledDate && scheduledTime
+                  ? `A publicação será exibida para o destinatário em ${scheduledDate.split('-').reverse().join('/')} às ${scheduledTime}.`
+                  : "Se não definir data e horário, a publicação aparecerá imediatamente após o envio."}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Rodapé do Modal */}
@@ -1218,12 +1363,12 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
               {sending ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin text-amber-400 shrink-0" />
-                  <span>Enviando...</span>
+                  <span>{isEspecial && scheduledDate && scheduledTime ? "Agendando..." : "Enviando..."}</span>
                 </>
               ) : (
                 <>
                   <Send className="w-4 h-4 text-[#00D492] shrink-0" />
-                  <span>Enviar mensagem</span>
+                  <span>{isEspecial && scheduledDate && scheduledTime ? "Agendar publicação" : "Enviar mensagem"}</span>
                 </>
               )}
             </button>

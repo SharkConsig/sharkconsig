@@ -50,9 +50,17 @@ export async function POST(request: Request) {
       media_tipo,
       video_url,
       video_path,
-      file_ext
+      file_ext,
+      scheduled_at
     } = body
     const isEspecial = tipo === 'especial'
+    let parsedScheduledAtIso: string | null = null
+    if (isEspecial && scheduled_at && typeof scheduled_at === 'string' && scheduled_at.trim()) {
+      const parsedDate = new Date(scheduled_at)
+      if (!Number.isNaN(parsedDate.getTime())) {
+        parsedScheduledAtIso = parsedDate.toISOString()
+      }
+    }
 
     const supabaseAdmin = createAdminClient()
 
@@ -122,6 +130,7 @@ export async function POST(request: Request) {
                 delete prefs.especial_mensagem_video_url
                 delete prefs.especial_mensagem_video_path
                 delete prefs.especial_mensagem_updated_at
+                delete prefs.especial_mensagem_scheduled_at
                 return supabaseAdmin
                   .from('perfis')
                   .update({ preferencias: prefs })
@@ -201,6 +210,7 @@ export async function POST(request: Request) {
         delete updatedPrefs.especial_mensagem_video_url
         delete updatedPrefs.especial_mensagem_video_path
         delete updatedPrefs.especial_mensagem_updated_at
+        delete updatedPrefs.especial_mensagem_scheduled_at
 
         await supabaseAdmin
           .from('perfis')
@@ -247,6 +257,11 @@ export async function POST(request: Request) {
           updatedPrefs.especial_mensagem_video_path = finalVideoPath
         }
         updatedPrefs.especial_mensagem_updated_at = nowISO
+        if (parsedScheduledAtIso) {
+          updatedPrefs.especial_mensagem_scheduled_at = parsedScheduledAtIso
+        } else {
+          delete updatedPrefs.especial_mensagem_scheduled_at
+        }
         delete updatedPrefs.especial_mensagem_imagem_url
         delete updatedPrefs.especial_mensagem_imagem_path
         delete updatedPrefs.especial_mensagem_imagem_orientacao
@@ -260,11 +275,14 @@ export async function POST(request: Request) {
 
         return NextResponse.json({
           success: true,
-          message: 'Mensagem Especial enviada com sucesso para o colaborador!',
+          message: parsedScheduledAtIso
+            ? 'Mensagem Especial agendada com sucesso para o colaborador!'
+            : 'Mensagem Especial enviada com sucesso para o colaborador!',
           usuario_id,
           media_tipo: 'video',
           video_url,
-          imagem_url: null
+          imagem_url: null,
+          scheduled_at: parsedScheduledAtIso
         })
       }
 
@@ -314,6 +332,11 @@ export async function POST(request: Request) {
         updatedPrefs.especial_mensagem_imagem_path = uploadedImagePath
         updatedPrefs.especial_mensagem_imagem_orientacao = chosenOrientation
         updatedPrefs.especial_mensagem_updated_at = nowISO
+        if (parsedScheduledAtIso) {
+          updatedPrefs.especial_mensagem_scheduled_at = parsedScheduledAtIso
+        } else {
+          delete updatedPrefs.especial_mensagem_scheduled_at
+        }
         delete updatedPrefs.especial_mensagem_video_url
         delete updatedPrefs.especial_mensagem_video_path
       } else {
@@ -324,6 +347,7 @@ export async function POST(request: Request) {
         delete updatedPrefs.especial_mensagem_video_url
         delete updatedPrefs.especial_mensagem_video_path
         delete updatedPrefs.especial_mensagem_updated_at
+        delete updatedPrefs.especial_mensagem_scheduled_at
       }
 
       await supabaseAdmin
@@ -335,12 +359,15 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         success: true,
-        message: 'Mensagem Especial enviada com sucesso para o colaborador!',
+        message: parsedScheduledAtIso
+          ? 'Mensagem Especial agendada com sucesso para o colaborador!'
+          : 'Mensagem Especial enviada com sucesso para o colaborador!',
         usuario_id,
         media_tipo: 'image',
         imagem_url: uploadedImageUrl,
         imagem_orientacao: chosenOrientation,
-        video_url: null
+        video_url: null,
+        scheduled_at: parsedScheduledAtIso
       })
     }
 
@@ -620,15 +647,20 @@ export async function GET(request: Request) {
         .maybeSingle()
 
       if (tipo === 'especial') {
-        let espMediaTipo = perfilRow?.preferencias?.especial_mensagem_media_tipo || (perfilRow?.preferencias?.especial_mensagem_video_url ? 'video' : 'image')
-        let espImgUrl = perfilRow?.preferencias?.especial_mensagem_imagem_url || ''
-        let espOrientacao = perfilRow?.preferencias?.especial_mensagem_imagem_orientacao || 'vertical'
-        let espImgPath = perfilRow?.preferencias?.especial_mensagem_imagem_path || ''
-        let espVidUrl = perfilRow?.preferencias?.especial_mensagem_video_url || ''
-        let espVidPath = perfilRow?.preferencias?.especial_mensagem_video_path || ''
-        let espUpdatedAt = perfilRow?.preferencias?.especial_mensagem_updated_at || null
+        const espMediaTipo = perfilRow?.preferencias?.especial_mensagem_media_tipo || (perfilRow?.preferencias?.especial_mensagem_video_url ? 'video' : 'image')
+        const espImgUrl = perfilRow?.preferencias?.especial_mensagem_imagem_url || ''
+        const espOrientacao = perfilRow?.preferencias?.especial_mensagem_imagem_orientacao || 'vertical'
+        const espImgPath = perfilRow?.preferencias?.especial_mensagem_imagem_path || ''
+        const espVidUrl = perfilRow?.preferencias?.especial_mensagem_video_url || ''
+        const espVidPath = perfilRow?.preferencias?.especial_mensagem_video_path || ''
+        const espUpdatedAt = perfilRow?.preferencias?.especial_mensagem_updated_at || null
+        const espScheduledAt = perfilRow?.preferencias?.especial_mensagem_scheduled_at || null
 
-        if ((espImgUrl || espVidUrl) && espUpdatedAt && (Date.now() - new Date(espUpdatedAt).getTime() > TWENTY_FOUR_HOURS_MS)) {
+        const effectiveStartMs = espScheduledAt
+          ? new Date(espScheduledAt).getTime()
+          : (espUpdatedAt ? new Date(espUpdatedAt).getTime() : 0)
+
+        if ((espImgUrl || espVidUrl) && effectiveStartMs && (Date.now() - effectiveStartMs > TWENTY_FOUR_HOURS_MS)) {
           const pathsToRemove = [espImgPath, espVidPath].filter((p): p is string => Boolean(p))
           if (pathsToRemove.length > 0) {
             await supabaseAdmin.storage.from('rh_images').remove(pathsToRemove).catch(console.error)
@@ -642,9 +674,10 @@ export async function GET(request: Request) {
             delete pPrefs.especial_mensagem_video_url
             delete pPrefs.especial_mensagem_video_path
             delete pPrefs.especial_mensagem_updated_at
+            delete pPrefs.especial_mensagem_scheduled_at
             await supabaseAdmin.from('perfis').update({ preferencias: pPrefs }).eq('id', usuario_id)
           }
-          return NextResponse.json({ usuario_id, mensagem: '', expired: true, imagem_url: null, video_url: null })
+          return NextResponse.json({ usuario_id, mensagem: '', expired: true, imagem_url: null, video_url: null, scheduled_at: null })
         }
 
         return NextResponse.json({
@@ -654,7 +687,8 @@ export async function GET(request: Request) {
           imagem_url: espImgUrl || null,
           imagem_orientacao: espOrientacao || 'vertical',
           video_url: espVidUrl || null,
-          updated_at: espUpdatedAt
+          updated_at: espUpdatedAt,
+          scheduled_at: espScheduledAt
         })
       }
 
@@ -719,7 +753,7 @@ export async function GET(request: Request) {
         }
       }
 
-      let especialPayload: { media_tipo: 'image' | 'video'; imagem_url: string | null; imagem_orientacao: string; video_url: string | null; updated_at: string | null } | undefined
+      let especialPayload: { media_tipo: 'image' | 'video'; imagem_url: string | null; imagem_orientacao: string; video_url: string | null; updated_at: string | null; scheduled_at: string | null } | undefined
       if (includeEspecial) {
         let espImgUrl = perfilRow?.preferencias?.especial_mensagem_imagem_url || ''
         const espOrientacao = perfilRow?.preferencias?.especial_mensagem_imagem_orientacao || 'vertical'
@@ -727,8 +761,13 @@ export async function GET(request: Request) {
         let espVidUrl = perfilRow?.preferencias?.especial_mensagem_video_url || ''
         const espVidPath = perfilRow?.preferencias?.especial_mensagem_video_path || ''
         let espUpdatedAt = perfilRow?.preferencias?.especial_mensagem_updated_at || null
+        let espScheduledAt: string | null = perfilRow?.preferencias?.especial_mensagem_scheduled_at || null
 
-        if ((espImgUrl || espVidUrl) && espUpdatedAt && (Date.now() - new Date(espUpdatedAt).getTime() > TWENTY_FOUR_HOURS_MS)) {
+        const effectiveStartMs = espScheduledAt
+          ? new Date(espScheduledAt).getTime()
+          : (espUpdatedAt ? new Date(espUpdatedAt).getTime() : 0)
+
+        if ((espImgUrl || espVidUrl) && effectiveStartMs && (Date.now() - effectiveStartMs > TWENTY_FOUR_HOURS_MS)) {
           const pathsToRemove = [espImgPath, espVidPath].filter((p): p is string => Boolean(p))
           if (pathsToRemove.length > 0) {
             await supabaseAdmin.storage.from('rh_images').remove(pathsToRemove).catch(console.error)
@@ -742,20 +781,35 @@ export async function GET(request: Request) {
             delete pPrefs.especial_mensagem_video_url
             delete pPrefs.especial_mensagem_video_path
             delete pPrefs.especial_mensagem_updated_at
+            delete pPrefs.especial_mensagem_scheduled_at
             await supabaseAdmin.from('perfis').update({ preferencias: pPrefs }).eq('id', usuario_id)
           }
           espImgUrl = ''
           espVidUrl = ''
           espUpdatedAt = null
+          espScheduledAt = null
         }
 
-        especialPayload = {
-          media_tipo: espVidUrl ? 'video' : 'image',
-          imagem_url: espImgUrl || null,
-          imagem_orientacao: espOrientacao || 'vertical',
-          video_url: espVidUrl || null,
-          updated_at: espUpdatedAt
-        }
+        const scheduledMs = espScheduledAt ? new Date(espScheduledAt).getTime() : 0
+        const isScheduledForFuture = Boolean(scheduledMs && Date.now() < scheduledMs)
+
+        especialPayload = isScheduledForFuture
+          ? {
+              media_tipo: 'image',
+              imagem_url: null,
+              imagem_orientacao: 'vertical',
+              video_url: null,
+              updated_at: null,
+              scheduled_at: espScheduledAt
+            }
+          : {
+              media_tipo: espVidUrl ? 'video' : 'image',
+              imagem_url: espImgUrl || null,
+              imagem_orientacao: espOrientacao || 'vertical',
+              video_url: espVidUrl || null,
+              updated_at: espScheduledAt || espUpdatedAt,
+              scheduled_at: espScheduledAt
+            }
       }
 
       return NextResponse.json({
