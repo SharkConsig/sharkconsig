@@ -5,12 +5,344 @@ export const dynamic = 'force-dynamic'
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000
 
+const ESPECIAL_IMAGES_FOLDER = 'especial/imagens'
+const ESPECIAL_VIDEOS_FOLDER = 'especial/videos'
+const ESPECIAL_ALLOWED_MIMES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime'
+]
+
+async function ensureEspecialBucket(supabaseAdmin: ReturnType<typeof createAdminClient>) {
+  try {
+    const { data: bucket } = await supabaseAdmin.storage.getBucket('rh_images')
+    if (!bucket) {
+      await supabaseAdmin.storage.createBucket('rh_images', {
+        public: true,
+        fileSizeLimit: 52428800,
+        allowedMimeTypes: ESPECIAL_ALLOWED_MIMES
+      })
+    } else {
+      await supabaseAdmin.storage.updateBucket('rh_images', {
+        public: true,
+        fileSizeLimit: 52428800,
+        allowedMimeTypes: ESPECIAL_ALLOWED_MIMES
+      })
+    }
+  } catch (e) {
+    console.warn('[API Mensagem Especial] Aviso ao configurar bucket rh_images:', e)
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json()
-    const { usuario_id, mensagem, action, imagem_base64, orientacao } = body
+    const {
+      usuario_id,
+      mensagem,
+      action,
+      imagem_base64,
+      orientacao,
+      tipo,
+      media_tipo,
+      video_url,
+      video_path,
+      file_ext
+    } = body
+    const isEspecial = tipo === 'especial'
 
     const supabaseAdmin = createAdminClient()
+
+    if (isEspecial) {
+      if (action === 'get_video_upload_url') {
+        if (!usuario_id) {
+          return NextResponse.json({ error: 'ID do usuário destinatário é obrigatório' }, { status: 400 })
+        }
+
+        await ensureEspecialBucket(supabaseAdmin)
+
+        const rawExt = String(file_ext || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '')
+        const safeExt = ['mp4', 'webm', 'mov'].includes(rawExt) ? rawExt : 'mp4'
+        const targetPath = `${ESPECIAL_VIDEOS_FOLDER}/especial_${usuario_id}_${Date.now()}.${safeExt}`
+
+        const { data: signedData, error: signedErr } = await supabaseAdmin.storage
+          .from('rh_images')
+          .createSignedUploadUrl(targetPath, { upsert: true })
+
+        if (signedErr || !signedData) {
+          return NextResponse.json(
+            { error: signedErr?.message || 'Erro ao gerar URL de upload do vídeo' },
+            { status: 500 }
+          )
+        }
+
+        const { data: publicUrlData } = supabaseAdmin.storage
+          .from('rh_images')
+          .getPublicUrl(targetPath)
+
+        return NextResponse.json({
+          success: true,
+          signedUrl: signedData.signedUrl,
+          token: signedData.token,
+          path: targetPath,
+          publicUrl: publicUrlData.publicUrl
+        })
+      }
+
+      if (action === 'clear_all' || usuario_id === 'ALL') {
+        try {
+          const { data: perfisComEspecial } = await supabaseAdmin
+            .from('perfis')
+            .select('id, preferencias')
+            .or('preferencias->>especial_mensagem_imagem_url.not.is.null,preferencias->>especial_mensagem_video_url.not.is.null')
+
+          if (perfisComEspecial && perfisComEspecial.length > 0) {
+            const filesToDelete: string[] = []
+            for (const p of perfisComEspecial) {
+              const imgPath = p.preferencias?.especial_mensagem_imagem_path
+              const vidPath = p.preferencias?.especial_mensagem_video_path
+              if (imgPath && typeof imgPath === 'string') filesToDelete.push(imgPath)
+              if (vidPath && typeof vidPath === 'string') filesToDelete.push(vidPath)
+            }
+
+            if (filesToDelete.length > 0) {
+              await supabaseAdmin.storage.from('rh_images').remove(filesToDelete).catch(console.error)
+            }
+
+            await Promise.all(
+              perfisComEspecial.map((p) => {
+                const prefs = { ...(p.preferencias || {}) }
+                delete prefs.especial_mensagem_media_tipo
+                delete prefs.especial_mensagem_imagem_url
+                delete prefs.especial_mensagem_imagem_orientacao
+                delete prefs.especial_mensagem_imagem_path
+                delete prefs.especial_mensagem_video_url
+                delete prefs.especial_mensagem_video_path
+                delete prefs.especial_mensagem_updated_at
+                return supabaseAdmin
+                  .from('perfis')
+                  .update({ preferencias: prefs })
+                  .eq('id', p.id)
+              })
+            )
+          }
+
+          for (const folder of [ESPECIAL_IMAGES_FOLDER, ESPECIAL_VIDEOS_FOLDER]) {
+            const { data: folderFiles } = await supabaseAdmin.storage.from('rh_images').list(folder, { limit: 1000 })
+            if (folderFiles && folderFiles.length > 0) {
+              const folderPaths = folderFiles
+                .filter(f => f.name && !f.name.endsWith('/'))
+                .map(f => `${folder}/${f.name}`)
+              if (folderPaths.length > 0) {
+                await supabaseAdmin.storage.from('rh_images').remove(folderPaths).catch(console.error)
+              }
+            }
+          }
+
+          const { data: rootFiles } = await supabaseAdmin.storage.from('rh_images').list('', { limit: 1000, search: 'especial_' })
+          if (rootFiles && rootFiles.length > 0) {
+            const legacyPaths = rootFiles.filter(f => f.name.startsWith('especial_')).map(f => f.name)
+            if (legacyPaths.length > 0) {
+              await supabaseAdmin.storage.from('rh_images').remove(legacyPaths).catch(console.error)
+            }
+          }
+        } catch (e) {
+          console.error('Erro ao limpar Mensagens Especiais em lote:', e)
+        }
+
+        return NextResponse.json({
+          success: true,
+          message: 'Todas as Mensagens Especiais foram apagadas com sucesso.'
+        })
+      }
+
+      if (!usuario_id) {
+        return NextResponse.json({ error: 'ID do usuário destinatário é obrigatório' }, { status: 400 })
+      }
+
+      const isClearingUser = action === 'clear_user' || (!imagem_base64 && !video_url)
+      if (isClearingUser) {
+        const { data: perfilData } = await supabaseAdmin
+          .from('perfis')
+          .select('id, preferencias')
+          .eq('id', usuario_id)
+          .maybeSingle()
+
+        const currentPrefs = perfilData?.preferencias || {}
+        const pathsToRemove = [
+          currentPrefs.especial_mensagem_imagem_path,
+          currentPrefs.especial_mensagem_video_path
+        ].filter((p): p is string => Boolean(p && typeof p === 'string'))
+
+        if (pathsToRemove.length > 0) {
+          await supabaseAdmin.storage.from('rh_images').remove(pathsToRemove).catch(console.error)
+        }
+
+        for (const folder of [ESPECIAL_IMAGES_FOLDER, ESPECIAL_VIDEOS_FOLDER, '']) {
+          try {
+            const { data: userFiles } = await supabaseAdmin.storage
+              .from('rh_images')
+              .list(folder, { search: `especial_${usuario_id}` })
+            if (userFiles && userFiles.length > 0) {
+              const prefixed = userFiles.map(f => folder ? `${folder}/${f.name}` : f.name)
+              await supabaseAdmin.storage.from('rh_images').remove(prefixed).catch(console.error)
+            }
+          } catch (_) {}
+        }
+
+        const updatedPrefs = { ...currentPrefs }
+        delete updatedPrefs.especial_mensagem_media_tipo
+        delete updatedPrefs.especial_mensagem_imagem_url
+        delete updatedPrefs.especial_mensagem_imagem_path
+        delete updatedPrefs.especial_mensagem_imagem_orientacao
+        delete updatedPrefs.especial_mensagem_video_url
+        delete updatedPrefs.especial_mensagem_video_path
+        delete updatedPrefs.especial_mensagem_updated_at
+
+        await supabaseAdmin
+          .from('perfis')
+          .upsert({
+            id: usuario_id,
+            preferencias: updatedPrefs
+          }, { onConflict: 'id' })
+
+        return NextResponse.json({
+          success: true,
+          message: 'Mensagem Especial do colaborador apagada com sucesso.',
+          usuario_id
+        })
+      }
+
+      const { data: perfilData } = await supabaseAdmin
+        .from('perfis')
+        .select('id, preferencias')
+        .eq('id', usuario_id)
+        .maybeSingle()
+
+      const currentPrefs = perfilData?.preferencias || {}
+      const updatedPrefs = { ...currentPrefs }
+      const chosenOrientation: 'vertical' | 'horizontal' = orientacao === 'horizontal' ? 'horizontal' : 'vertical'
+
+      if (media_tipo === 'video' && video_url) {
+        const oldImgPath = currentPrefs.especial_mensagem_imagem_path
+        const oldVidPath = currentPrefs.especial_mensagem_video_path
+        const stalePaths: string[] = []
+        if (oldImgPath && typeof oldImgPath === 'string') stalePaths.push(oldImgPath)
+        if (oldVidPath && typeof oldVidPath === 'string' && oldVidPath !== video_path) stalePaths.push(oldVidPath)
+        if (stalePaths.length > 0) {
+          await supabaseAdmin.storage.from('rh_images').remove(stalePaths).catch(console.error)
+        }
+
+        const finalVideoPath = (typeof video_path === 'string' && video_path)
+          ? video_path
+          : (currentPrefs.especial_mensagem_video_path || null)
+        const nowISO = new Date().toISOString()
+
+        updatedPrefs.especial_mensagem_media_tipo = 'video'
+        updatedPrefs.especial_mensagem_video_url = video_url
+        if (finalVideoPath) {
+          updatedPrefs.especial_mensagem_video_path = finalVideoPath
+        }
+        updatedPrefs.especial_mensagem_updated_at = nowISO
+        delete updatedPrefs.especial_mensagem_imagem_url
+        delete updatedPrefs.especial_mensagem_imagem_path
+        delete updatedPrefs.especial_mensagem_imagem_orientacao
+
+        await supabaseAdmin
+          .from('perfis')
+          .upsert({
+            id: usuario_id,
+            preferencias: updatedPrefs
+          }, { onConflict: 'id' })
+
+        return NextResponse.json({
+          success: true,
+          message: 'Mensagem Especial enviada com sucesso para o colaborador!',
+          usuario_id,
+          media_tipo: 'video',
+          video_url,
+          imagem_url: null
+        })
+      }
+
+      let uploadedImageUrl: string | null = currentPrefs.especial_mensagem_imagem_url || null
+      let uploadedImagePath: string | null = currentPrefs.especial_mensagem_imagem_path || null
+
+      if (typeof imagem_base64 === 'string' && imagem_base64.startsWith('data:image')) {
+        await ensureEspecialBucket(supabaseAdmin)
+
+        const stalePaths: string[] = []
+        if (uploadedImagePath) stalePaths.push(uploadedImagePath)
+        if (currentPrefs.especial_mensagem_video_path) stalePaths.push(currentPrefs.especial_mensagem_video_path)
+        if (stalePaths.length > 0) {
+          await supabaseAdmin.storage.from('rh_images').remove(stalePaths).catch(console.error)
+        }
+
+        const matches = imagem_base64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/)
+        const mimeType = matches ? matches[1] : 'image/jpeg'
+        const ext = mimeType.includes('webp') ? 'webp' : (mimeType.includes('png') ? 'png' : 'jpg')
+        const buffer = Buffer.from(matches ? matches[2] : imagem_base64, 'base64')
+        const fileName = `${ESPECIAL_IMAGES_FOLDER}/especial_${usuario_id}_${Date.now()}.${ext}`
+
+        const { error: uploadError } = await supabaseAdmin.storage
+          .from('rh_images')
+          .upload(fileName, buffer, {
+            contentType: mimeType,
+            upsert: true
+          })
+
+        if (!uploadError) {
+          const { data: publicUrlData } = supabaseAdmin.storage
+            .from('rh_images')
+            .getPublicUrl(fileName)
+          uploadedImageUrl = publicUrlData.publicUrl
+          uploadedImagePath = fileName
+        } else {
+          console.error('[API Mensagem Especial] Erro ao fazer upload no bucket rh_images:', uploadError)
+        }
+      } else if (currentPrefs.especial_mensagem_video_path) {
+        await supabaseAdmin.storage.from('rh_images').remove([currentPrefs.especial_mensagem_video_path]).catch(console.error)
+      }
+
+      const nowISO = uploadedImageUrl ? new Date().toISOString() : null
+      if (uploadedImageUrl && uploadedImagePath) {
+        updatedPrefs.especial_mensagem_media_tipo = 'image'
+        updatedPrefs.especial_mensagem_imagem_url = uploadedImageUrl
+        updatedPrefs.especial_mensagem_imagem_path = uploadedImagePath
+        updatedPrefs.especial_mensagem_imagem_orientacao = chosenOrientation
+        updatedPrefs.especial_mensagem_updated_at = nowISO
+        delete updatedPrefs.especial_mensagem_video_url
+        delete updatedPrefs.especial_mensagem_video_path
+      } else {
+        delete updatedPrefs.especial_mensagem_media_tipo
+        delete updatedPrefs.especial_mensagem_imagem_url
+        delete updatedPrefs.especial_mensagem_imagem_path
+        delete updatedPrefs.especial_mensagem_imagem_orientacao
+        delete updatedPrefs.especial_mensagem_video_url
+        delete updatedPrefs.especial_mensagem_video_path
+        delete updatedPrefs.especial_mensagem_updated_at
+      }
+
+      await supabaseAdmin
+        .from('perfis')
+        .upsert({
+          id: usuario_id,
+          preferencias: updatedPrefs
+        }, { onConflict: 'id' })
+
+      return NextResponse.json({
+        success: true,
+        message: 'Mensagem Especial enviada com sucesso para o colaborador!',
+        usuario_id,
+        media_tipo: 'image',
+        imagem_url: uploadedImageUrl,
+        imagem_orientacao: chosenOrientation,
+        video_url: null
+      })
+    }
 
     // Ação para apagar todas as mensagens de todos os usuários e limpar o bucket rh_images
     if (action === 'clear_all' || usuario_id === 'ALL') {
@@ -275,6 +607,8 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
     const usuario_id = searchParams.get('usuario_id')
+    const tipo = searchParams.get('tipo')
+    const includeEspecial = searchParams.get('include_especial') === '1'
     const supabaseAdmin = createAdminClient()
 
     if (usuario_id) {
@@ -284,6 +618,45 @@ export async function GET(request: Request) {
         .select('*')
         .eq('id', usuario_id)
         .maybeSingle()
+
+      if (tipo === 'especial') {
+        let espMediaTipo = perfilRow?.preferencias?.especial_mensagem_media_tipo || (perfilRow?.preferencias?.especial_mensagem_video_url ? 'video' : 'image')
+        let espImgUrl = perfilRow?.preferencias?.especial_mensagem_imagem_url || ''
+        let espOrientacao = perfilRow?.preferencias?.especial_mensagem_imagem_orientacao || 'vertical'
+        let espImgPath = perfilRow?.preferencias?.especial_mensagem_imagem_path || ''
+        let espVidUrl = perfilRow?.preferencias?.especial_mensagem_video_url || ''
+        let espVidPath = perfilRow?.preferencias?.especial_mensagem_video_path || ''
+        let espUpdatedAt = perfilRow?.preferencias?.especial_mensagem_updated_at || null
+
+        if ((espImgUrl || espVidUrl) && espUpdatedAt && (Date.now() - new Date(espUpdatedAt).getTime() > TWENTY_FOUR_HOURS_MS)) {
+          const pathsToRemove = [espImgPath, espVidPath].filter((p): p is string => Boolean(p))
+          if (pathsToRemove.length > 0) {
+            await supabaseAdmin.storage.from('rh_images').remove(pathsToRemove).catch(console.error)
+          }
+          if (perfilRow) {
+            const pPrefs = { ...(perfilRow.preferencias || {}) }
+            delete pPrefs.especial_mensagem_media_tipo
+            delete pPrefs.especial_mensagem_imagem_url
+            delete pPrefs.especial_mensagem_imagem_path
+            delete pPrefs.especial_mensagem_imagem_orientacao
+            delete pPrefs.especial_mensagem_video_url
+            delete pPrefs.especial_mensagem_video_path
+            delete pPrefs.especial_mensagem_updated_at
+            await supabaseAdmin.from('perfis').update({ preferencias: pPrefs }).eq('id', usuario_id)
+          }
+          return NextResponse.json({ usuario_id, mensagem: '', expired: true, imagem_url: null, video_url: null })
+        }
+
+        return NextResponse.json({
+          usuario_id,
+          mensagem: '',
+          media_tipo: espVidUrl ? 'video' : (espImgUrl ? 'image' : espMediaTipo),
+          imagem_url: espImgUrl || null,
+          imagem_orientacao: espOrientacao || 'vertical',
+          video_url: espVidUrl || null,
+          updated_at: espUpdatedAt
+        })
+      }
 
       let msg = perfilRow?.rh_mensagem_destaque || ''
       let updatedAt = perfilRow?.rh_mensagem_updated_at
@@ -346,12 +719,52 @@ export async function GET(request: Request) {
         }
       }
 
+      let especialPayload: { media_tipo: 'image' | 'video'; imagem_url: string | null; imagem_orientacao: string; video_url: string | null; updated_at: string | null } | undefined
+      if (includeEspecial) {
+        let espImgUrl = perfilRow?.preferencias?.especial_mensagem_imagem_url || ''
+        const espOrientacao = perfilRow?.preferencias?.especial_mensagem_imagem_orientacao || 'vertical'
+        const espImgPath = perfilRow?.preferencias?.especial_mensagem_imagem_path || ''
+        let espVidUrl = perfilRow?.preferencias?.especial_mensagem_video_url || ''
+        const espVidPath = perfilRow?.preferencias?.especial_mensagem_video_path || ''
+        let espUpdatedAt = perfilRow?.preferencias?.especial_mensagem_updated_at || null
+
+        if ((espImgUrl || espVidUrl) && espUpdatedAt && (Date.now() - new Date(espUpdatedAt).getTime() > TWENTY_FOUR_HOURS_MS)) {
+          const pathsToRemove = [espImgPath, espVidPath].filter((p): p is string => Boolean(p))
+          if (pathsToRemove.length > 0) {
+            await supabaseAdmin.storage.from('rh_images').remove(pathsToRemove).catch(console.error)
+          }
+          if (perfilRow) {
+            const pPrefs = { ...(perfilRow.preferencias || {}) }
+            delete pPrefs.especial_mensagem_media_tipo
+            delete pPrefs.especial_mensagem_imagem_url
+            delete pPrefs.especial_mensagem_imagem_path
+            delete pPrefs.especial_mensagem_imagem_orientacao
+            delete pPrefs.especial_mensagem_video_url
+            delete pPrefs.especial_mensagem_video_path
+            delete pPrefs.especial_mensagem_updated_at
+            await supabaseAdmin.from('perfis').update({ preferencias: pPrefs }).eq('id', usuario_id)
+          }
+          espImgUrl = ''
+          espVidUrl = ''
+          espUpdatedAt = null
+        }
+
+        especialPayload = {
+          media_tipo: espVidUrl ? 'video' : 'image',
+          imagem_url: espImgUrl || null,
+          imagem_orientacao: espOrientacao || 'vertical',
+          video_url: espVidUrl || null,
+          updated_at: espUpdatedAt
+        }
+      }
+
       return NextResponse.json({
         usuario_id,
         mensagem: msg,
         imagem_url: imgUrl || null,
         imagem_orientacao: imgOrientacao || 'vertical',
-        updated_at: updatedAt
+        updated_at: updatedAt,
+        ...(especialPayload ? { especial: especialPayload } : {})
       })
     }
 

@@ -7,72 +7,119 @@ import confetti from "canvas-confetti"
 
 const FOUR_HOURS_MS = 4 * 60 * 60 * 1000
 
+interface PopupItem {
+  tipo: 'rh' | 'especial'
+  title: string
+  mensagem: string
+  media_tipo: 'image' | 'video'
+  imagem_url: string | null
+  video_url: string | null
+  orientacao: 'vertical' | 'horizontal'
+}
+
 export function RHMessagePopup() {
   const { perfil, user } = useAuth()
-  const [isOpen, setIsOpen] = useState(false)
-  const [currentMessage, setCurrentMessage] = useState<string>("")
-  const [imageUrl, setImageUrl] = useState<string | null>(null)
-  const [orientation, setOrientation] = useState<'vertical' | 'horizontal'>('vertical')
+  const [queue, setQueue] = useState<PopupItem[]>([])
 
-  const triggerPopup = (msg: string, img: string | null, orient: 'vertical' | 'horizontal', userId: string, updateKey?: string) => {
-    const cleanMsg = (msg || "").trim()
-    if (!cleanMsg && !img) return
+  const currentPopup = queue[0] || null
 
-    const keyToken = updateKey || `${encodeURIComponent(cleanMsg)}_${encodeURIComponent(img || "")}`
-    const timestampKey = `rh_msg_last_shown_${userId}_${keyToken}`
-    const sessionKey = `rh_msg_seen_${userId}_${keyToken}`
-
-    setCurrentMessage(cleanMsg)
-    setImageUrl(img)
-    setOrientation(orient === 'horizontal' ? 'horizontal' : 'vertical')
-    setIsOpen(true)
-
-    const now = Date.now()
-    localStorage.setItem(timestampKey, now.toString())
-    sessionStorage.setItem(sessionKey, "true")
-
-    // Trigger celebration confetti animation
+  const triggerConfetti = () => {
     try {
       confetti({
         particleCount: 90,
         spread: 80,
         origin: { y: 0.4 }
       })
-    } catch (e) {
+    } catch {
       // ignore
     }
   }
 
-  const checkMessageFromApi = async (userId: string, isManualUpdate = false) => {
+  const checkMessageFromApi = async (userId: string, manualTipo?: 'rh' | 'especial') => {
     try {
-      const res = await fetch(`/api/rh-mensagens?usuario_id=${userId}`)
+      const res = await fetch(`/api/rh-mensagens?usuario_id=${userId}&include_especial=1`)
       if (!res.ok) return
       const data = await res.json()
 
-      const msg = (data.mensagem || "").trim()
-      const img = data.imagem_url || null
-      const orient = data.imagem_orientacao === 'horizontal' ? 'horizontal' : 'vertical'
-      const updatedAt = data.updated_at || ""
+      const candidates: Array<{
+        tipo: 'rh' | 'especial'
+        title: string
+        msg: string
+        mediaType: 'image' | 'video'
+        img: string | null
+        vid: string | null
+        orient: 'vertical' | 'horizontal'
+        updatedAt: string
+        prefix: string
+      }> = []
 
-      if (!msg && !img) return
-
-      const keyToken = updatedAt || `${encodeURIComponent(msg)}_${encodeURIComponent(img || "")}`
-      const timestampKey = `rh_msg_last_shown_${userId}_${keyToken}`
-      const sessionKey = `rh_msg_seen_${userId}_${keyToken}`
-
-      if (isManualUpdate) {
-        triggerPopup(msg, img, orient, userId, keyToken)
-        return
+      const rhMsg = (data.mensagem || "").trim()
+      const rhImg = data.imagem_url || null
+      if (rhMsg || rhImg) {
+        candidates.push({
+          tipo: 'rh',
+          title: 'Mensagem do RH',
+          msg: rhMsg,
+          mediaType: 'image',
+          img: rhImg,
+          vid: null,
+          orient: data.imagem_orientacao === 'horizontal' ? 'horizontal' : 'vertical',
+          updatedAt: data.updated_at || "",
+          prefix: 'rh_msg'
+        })
       }
 
-      const alreadySeenInSession = sessionStorage.getItem(sessionKey)
-      const lastShownStr = localStorage.getItem(timestampKey)
-      const lastShown = lastShownStr ? parseInt(lastShownStr, 10) : 0
+      const esp = data.especial
+      if (esp && (esp.imagem_url || esp.video_url)) {
+        candidates.push({
+          tipo: 'especial',
+          title: 'Mensagem Especial',
+          msg: '',
+          mediaType: esp.video_url ? 'video' : 'image',
+          img: esp.imagem_url || null,
+          vid: esp.video_url || null,
+          orient: esp.imagem_orientacao === 'horizontal' ? 'horizontal' : 'vertical',
+          updatedAt: esp.updated_at || "",
+          prefix: 'especial_msg'
+        })
+      }
+
+      const toShow: PopupItem[] = []
       const now = Date.now()
 
-      // Show if not yet seen in this session OR if 4 hours have passed since last shown
-      if (!alreadySeenInSession || (now - lastShown >= FOUR_HOURS_MS)) {
-        triggerPopup(msg, img, orient, userId, keyToken)
+      for (const c of candidates) {
+        const keyToken = c.updatedAt || `${encodeURIComponent(c.msg)}_${encodeURIComponent(c.img || c.vid || "")}`
+        const timestampKey = `${c.prefix}_last_shown_${userId}_${keyToken}`
+        const sessionKey = `${c.prefix}_seen_${userId}_${keyToken}`
+
+        const isForced = manualTipo === c.tipo
+        const alreadySeenInSession = sessionStorage.getItem(sessionKey)
+        const lastShownStr = localStorage.getItem(timestampKey)
+        const lastShown = lastShownStr ? parseInt(lastShownStr, 10) : 0
+
+        if (isForced || !alreadySeenInSession || (now - lastShown >= FOUR_HOURS_MS)) {
+          localStorage.setItem(timestampKey, now.toString())
+          sessionStorage.setItem(sessionKey, "true")
+          toShow.push({
+            tipo: c.tipo,
+            title: c.title,
+            mensagem: c.msg,
+            media_tipo: c.mediaType,
+            imagem_url: c.img,
+            video_url: c.vid,
+            orientacao: c.orient
+          })
+        }
+      }
+
+      if (toShow.length > 0) {
+        setQueue(prev => {
+          const existingTypes = new Set(prev.map(p => p.tipo))
+          const filtered = toShow.filter(item => manualTipo === item.tipo || !existingTypes.has(item.tipo))
+          const next = [...prev.filter(p => p.tipo !== manualTipo), ...filtered]
+          return next
+        })
+        triggerConfetti()
       }
     } catch (e) {
       console.warn("Erro ao verificar mensagem do RH:", e)
@@ -83,11 +130,10 @@ export function RHMessagePopup() {
     const userId = perfil?.id || user?.id
     if (!userId) return
 
-    checkMessageFromApi(userId, false)
+    checkMessageFromApi(userId)
 
-    // Interval to ensure it triggers every 4 hours if the page remains open
     const interval = setInterval(() => {
-      checkMessageFromApi(userId, false)
+      checkMessageFromApi(userId)
     }, 60 * 1000)
 
     return () => clearInterval(interval)
@@ -95,10 +141,11 @@ export function RHMessagePopup() {
 
   // Listen for real-time celebration update events (e.g., when RH sends a new message)
   useEffect(() => {
-    const handleUpdate = () => {
+    const handleUpdate = (event: Event) => {
       const userId = perfil?.id || user?.id
       if (userId) {
-        checkMessageFromApi(userId, true)
+        const customDetail = (event as CustomEvent<{ tipo?: 'rh' | 'especial' }>).detail
+        checkMessageFromApi(userId, customDetail?.tipo || 'rh')
       }
     }
 
@@ -106,10 +153,10 @@ export function RHMessagePopup() {
     return () => window.removeEventListener("shark_hr_celebration_updated", handleUpdate)
   }, [perfil?.id, user?.id])
 
-  if (!isOpen || (!currentMessage && !imageUrl)) return null
+  if (!currentPopup || (!currentPopup.mensagem && !currentPopup.imagem_url && !currentPopup.video_url)) return null
 
   const handleClose = () => {
-    setIsOpen(false)
+    setQueue(prev => prev.slice(1))
   }
 
   return (
@@ -120,7 +167,7 @@ export function RHMessagePopup() {
       <div 
         onClick={(e) => e.stopPropagation()}
         className={`bg-white border border-slate-200 rounded-3xl shadow-2xl w-full ${
-          orientation === 'horizontal' ? 'max-w-lg' : 'max-w-md'
+          currentPopup.orientacao === 'horizontal' ? 'max-w-lg' : 'max-w-md'
         } overflow-hidden flex flex-col transform animate-in zoom-in-95 duration-200 cursor-default max-h-[92vh]`}
       >
         
@@ -134,7 +181,7 @@ export function RHMessagePopup() {
             </div>
             <div>
               <h3 className="text-base font-black uppercase tracking-tight text-slate-950 leading-tight">
-                Mensagem do RH
+                {currentPopup.title}
               </h3>
             </div>
           </div>
@@ -157,18 +204,33 @@ export function RHMessagePopup() {
             </h4>
           </div>
 
-          {/* Imagem em Destaque respeitando as Proporções (Vertical 1024x1536 ou Paisagem 1448x1086) */}
-          {imageUrl && (
+          {/* Vídeo Stories (9:16) para Mensagem Especial */}
+          {currentPopup.media_tipo === 'video' && currentPopup.video_url && (
+            <div className="w-full flex justify-center bg-slate-950/90 rounded-2xl p-2.5 shadow-inner overflow-hidden border border-slate-200">
+              <div className="relative overflow-hidden rounded-xl shadow-lg bg-black aspect-[9/16] max-h-[460px] w-auto">
+                <video
+                  src={currentPopup.video_url}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Imagem em Destaque respeitando as Proporções (RH: 1024x1536, Especial: 1080x1350 ou Paisagem 1448x1086) */}
+          {currentPopup.media_tipo !== 'video' && currentPopup.imagem_url && (
             <div className="w-full flex justify-center bg-slate-950/90 rounded-2xl p-2.5 shadow-inner overflow-hidden border border-slate-200">
               <div className={`relative overflow-hidden rounded-xl shadow-lg bg-black ${
-                orientation === 'vertical' 
-                  ? 'aspect-[1024/1536] max-h-[420px] w-auto' 
+                currentPopup.orientacao === 'vertical'
+                  ? (currentPopup.tipo === 'especial' ? 'aspect-[1080/1350] max-h-[430px] w-auto' : 'aspect-[1024/1536] max-h-[420px] w-auto')
                   : 'aspect-[1448/1086] w-full max-h-[320px]'
               }`}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={imageUrl}
-                  alt="Comunicado do RH"
+                  src={currentPopup.imagem_url}
+                  alt={currentPopup.title}
                   className="w-full h-full object-cover"
                 />
               </div>
@@ -176,12 +238,12 @@ export function RHMessagePopup() {
           )}
 
           {/* Mensagem de Texto */}
-          {currentMessage && (
+          {currentPopup.mensagem && (
             <div className="p-4 bg-amber-50/60 border border-amber-200/70 rounded-2xl shadow-inner text-slate-800 text-left">
               <div className="flex items-start gap-2.5">
                 <MessageSquareText className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 <p className="text-sm font-semibold leading-relaxed italic text-slate-900">
-                  &ldquo;{currentMessage}&rdquo;
+                  &ldquo;{currentPopup.mensagem}&rdquo;
                 </p>
               </div>
             </div>

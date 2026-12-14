@@ -1,8 +1,9 @@
 "use client"
 
 import React, { useState, useEffect, useRef } from "react"
-import { MessageSquare, Send, X, Check, Loader2, User, Sparkles, Trash2, Image as ImageIcon, Smartphone, Monitor, Upload, RefreshCw, Move } from "lucide-react"
+import { MessageSquare, Send, X, Check, Loader2, User, Sparkles, Trash2, Image as ImageIcon, Video, Smartphone, Monitor, Upload, RefreshCw, Move } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { supabase } from "@/lib/supabase"
 
 interface SystemUser {
   id: string
@@ -18,6 +19,7 @@ interface RHMessagingModalProps {
   onSuccess?: () => void
   initialUserId?: string
   initialUserName?: string
+  mode?: 'rh' | 'especial'
 }
 
 const cleanStr = (s: string) =>
@@ -82,17 +84,25 @@ function findBestMatch(list: SystemUser[], targetId?: string, targetName?: strin
   return undefined
 }
 
-export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, initialUserName }: RHMessagingModalProps) {
+export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, initialUserName, mode = 'rh' }: RHMessagingModalProps) {
+  const isEspecial = mode === 'especial'
   const [users, setUsers] = useState<SystemUser[]>([])
   const [loadingUsers, setLoadingUsers] = useState(false)
   const [selectedUserId, setSelectedUserId] = useState<string>("")
   const [message, setMessage] = useState<string>("")
   const [sending, setSending] = useState(false)
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
-  const [activeCommunicado, setActiveCommunicado] = useState<{ mensagem: string; imagem_url: string | null; imagem_orientacao: string } | null>(null)
+  const [activeCommunicado, setActiveCommunicado] = useState<{ mensagem: string; imagem_url: string | null; imagem_orientacao: string; media_tipo?: 'image' | 'video'; video_url?: string | null } | null>(null)
   const [loadingCommunicado, setLoadingCommunicado] = useState(false)
 
-  // Estado para Anexo de Imagem (Paisagem 1448x1086 e Vertical 1024x1536 com enquadramento ajustável)
+  // Estado para Anexo de Mídia (Imagem ou Vídeo Stories 9:16 exclusivo da Mensagem Especial)
+  const [mediaType, setMediaType] = useState<'image' | 'video'>('image')
+  const [selectedVideoFile, setSelectedVideoFile] = useState<File | null>(null)
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null)
+  const videoInputRef = useRef<HTMLInputElement | null>(null)
+  const videoObjectUrlRef = useRef<string | null>(null)
+
+  // Estado para Anexo de Imagem (Paisagem 1448x1086 e Vertical 1024x1536 no RH / 1080x1350 no Especial)
   const [selectedImageOriginal, setSelectedImageOriginal] = useState<string | null>(null)
   const [processedImageDataUrl, setProcessedImageDataUrl] = useState<string | null>(null)
   const [orientation, setOrientation] = useState<'vertical' | 'horizontal'>('vertical')
@@ -107,7 +117,7 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
   // Função de processamento e compressão inteligente no navegador com Canvas (< 180 KB)
   // Dimensões solicitadas:
   // - Paisagem (horizontal): 1448 x 1086 px
-  // - Vertical: 1024 x 1536 px
+  // - Vertical: 1024 x 1536 px (RH) ou 1080 x 1350 px (Especial)
   const processImageWithCanvas = (
     imageSrc: string,
     targetOrientation: 'vertical' | 'horizontal',
@@ -118,8 +128,8 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
       img.crossOrigin = "anonymous"
       img.onload = () => {
         try {
-          const targetW = targetOrientation === 'vertical' ? 1024 : 1448
-          const targetH = targetOrientation === 'vertical' ? 1536 : 1086
+          const targetW = targetOrientation === 'vertical' ? (isEspecial ? 1080 : 1024) : 1448
+          const targetH = targetOrientation === 'vertical' ? (isEspecial ? 1350 : 1536) : 1086
           const targetAspect = targetW / targetH
 
           const canvas = document.createElement("canvas")
@@ -246,6 +256,61 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
     }
   }
 
+  // Remover anexo de vídeo
+  const handleRemoveVideo = () => {
+    if (videoObjectUrlRef.current) {
+      URL.revokeObjectURL(videoObjectUrlRef.current)
+      videoObjectUrlRef.current = null
+    }
+    setSelectedVideoFile(null)
+    setVideoPreviewUrl(null)
+    if (videoInputRef.current) {
+      videoInputRef.current.value = ""
+    }
+  }
+
+  // Alternar tipo de mídia na Mensagem Especial (Imagem ou Vídeo - mutuamente exclusivos)
+  const handleMediaTypeChange = (newType: 'image' | 'video') => {
+    if (!isEspecial || newType === mediaType) return
+    setMediaType(newType)
+    setStatusBanner(null)
+    if (newType === 'video') {
+      handleRemoveImage()
+    } else {
+      handleRemoveVideo()
+    }
+  }
+
+  // Seleção de vídeo (Stories 9:16)
+  const handleVideoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    if (!file.type.startsWith("video/")) {
+      setStatusBanner({ type: 'error', text: 'Por favor, selecione um arquivo de vídeo válido (MP4, WEBM ou MOV).' })
+      return
+    }
+
+    if (file.size > 50 * 1024 * 1024) {
+      setStatusBanner({ type: 'error', text: 'O vídeo excede o limite de 50 MB.' })
+      return
+    }
+
+    if (videoObjectUrlRef.current) {
+      URL.revokeObjectURL(videoObjectUrlRef.current)
+      videoObjectUrlRef.current = null
+    }
+
+    const objectUrl = URL.createObjectURL(file)
+    videoObjectUrlRef.current = objectUrl
+
+    handleRemoveImage()
+    setMediaType('video')
+    setSelectedVideoFile(file)
+    setVideoPreviewUrl(objectUrl)
+    setStatusBanner(null)
+  }
+
   // Mudança do arquivo via input
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -254,6 +319,11 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
     if (!file.type.startsWith("image/")) {
       setStatusBanner({ type: 'error', text: 'Por favor, selecione um formato de imagem válido (JPG, PNG ou WEBP).' })
       return
+    }
+
+    if (isEspecial) {
+      handleRemoveVideo()
+      setMediaType('image')
     }
 
     setIsProcessingImage(true)
@@ -323,9 +393,20 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
     if (isOpen) {
       fetchUsers()
       setStatusBanner(null)
+      setMediaType('image')
       handleRemoveImage()
+      handleRemoveVideo()
     }
   }, [isOpen])
+
+  useEffect(() => {
+    return () => {
+      if (videoObjectUrlRef.current) {
+        URL.revokeObjectURL(videoObjectUrlRef.current)
+        videoObjectUrlRef.current = null
+      }
+    }
+  }, [])
 
   // Pre-select initial user if provided
   useEffect(() => {
@@ -336,7 +417,7 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
         const match = findBestMatch(users, initialUserId, initialUserName)
         if (match) {
           setSelectedUserId(match.id)
-          if (match.rh_mensagem_destaque) {
+          if (!isEspecial && match.rh_mensagem_destaque) {
             setMessage(match.rh_mensagem_destaque)
           }
           return
@@ -380,7 +461,7 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
             const match = findBestMatch(mapped, initialUserId, initialUserName)
             if (match) {
               setSelectedUserId(match.id)
-              if (match.rh_mensagem_destaque) {
+              if (!isEspecial && match.rh_mensagem_destaque) {
                 setMessage(match.rh_mensagem_destaque)
               }
             } else if (initialUserName) {
@@ -414,36 +495,54 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
 
     if (!userId) {
       setMessage("")
+      setMediaType('image')
       handleRemoveImage()
+      handleRemoveVideo()
       return
     }
 
     setLoadingCommunicado(true)
     try {
-      const res = await fetch(`/api/rh-mensagens?usuario_id=${userId}`)
+      const res = await fetch(`/api/rh-mensagens?usuario_id=${userId}&tipo=${mode}`)
       if (res.ok) {
         const data = await res.json()
-        const hasMsg = Boolean(data.mensagem && data.mensagem.trim())
+        const hasMsg = !isEspecial && Boolean(data.mensagem && data.mensagem.trim())
+        const hasVideo = isEspecial && data.media_tipo === 'video' && Boolean(data.video_url)
         const hasImg = Boolean(data.imagem_url)
-        if (hasMsg || hasImg) {
+        if (hasMsg || hasImg || hasVideo) {
           setActiveCommunicado({
-            mensagem: data.mensagem || "",
-            imagem_url: data.imagem_url || null,
-            imagem_orientacao: data.imagem_orientacao || 'vertical'
+            mensagem: isEspecial ? "" : (data.mensagem || ""),
+            imagem_url: hasVideo ? null : (data.imagem_url || null),
+            imagem_orientacao: data.imagem_orientacao || 'vertical',
+            media_tipo: hasVideo ? 'video' : 'image',
+            video_url: hasVideo ? data.video_url : null
           })
           if (hasMsg) setMessage(data.mensagem.trim())
-          if (hasImg) {
+          if (hasVideo) {
+            handleRemoveImage()
+            handleRemoveVideo()
+            setMediaType('video')
+            setVideoPreviewUrl(data.video_url)
+          } else if (hasImg) {
+            handleRemoveVideo()
+            setMediaType('image')
             setProcessedImageDataUrl(data.imagem_url)
             setOrientation(data.imagem_orientacao === 'horizontal' ? 'horizontal' : 'vertical')
+          } else {
+            setMediaType('image')
+            handleRemoveImage()
+            handleRemoveVideo()
           }
         } else {
           setMessage("")
+          setMediaType('image')
           handleRemoveImage()
+          handleRemoveVideo()
         }
       }
     } catch (_) {
       const found = users.find(u => u.id === userId)
-      if (found && found.rh_mensagem_destaque) {
+      if (!isEspecial && found && found.rh_mensagem_destaque) {
         setMessage(found.rh_mensagem_destaque)
       } else {
         setMessage("")
@@ -456,7 +555,9 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
   const handleCancel = () => {
     setSelectedUserId("")
     setMessage("")
+    setMediaType('image')
     handleRemoveImage()
+    handleRemoveVideo()
     setActiveCommunicado(null)
     setStatusBanner(null)
     onClose()
@@ -468,7 +569,17 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
       return
     }
 
-    if (!message.trim() && !processedImageDataUrl) {
+    if (isEspecial) {
+      if (mediaType === 'video') {
+        if (!selectedVideoFile && !videoPreviewUrl) {
+          setStatusBanner({ type: 'error', text: 'Anexe um vídeo antes de enviar.' })
+          return
+        }
+      } else if (!processedImageDataUrl) {
+        setStatusBanner({ type: 'error', text: 'Anexe uma imagem antes de enviar.' })
+        return
+      }
+    } else if (!message.trim() && !processedImageDataUrl) {
       setStatusBanner({ type: 'error', text: 'Escreva uma mensagem ou anexe uma imagem antes de enviar.' })
       return
     }
@@ -477,15 +588,76 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
     setStatusBanner(null)
 
     try {
+      let payload: Record<string, any> = {
+        usuario_id: selectedUserId,
+        mensagem: isEspecial ? "" : message.trim(),
+        imagem_base64: processedImageDataUrl || "",
+        orientacao: orientation,
+        tipo: mode
+      }
+
+      let finalVideoUrl: string | null = null
+
+      if (isEspecial && mediaType === 'video') {
+        if (selectedVideoFile) {
+          const rawExt = selectedVideoFile.name.split('.').pop()?.toLowerCase() || 'mp4'
+          const signRes = await fetch("/api/rh-mensagens", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "get_video_upload_url",
+              tipo: "especial",
+              usuario_id: selectedUserId,
+              file_ext: rawExt
+            })
+          })
+          const signData = await signRes.json()
+          if (!signRes.ok) {
+            throw new Error(signData.error || "Falha ao preparar upload do vídeo")
+          }
+
+          const { error: uploadErr } = await supabase.storage
+            .from("rh_images")
+            .uploadToSignedUrl(signData.path, signData.token, selectedVideoFile, {
+              contentType: selectedVideoFile.type || "video/mp4"
+            })
+
+          if (uploadErr) {
+            throw new Error(uploadErr.message || "Falha ao enviar vídeo para o armazenamento")
+          }
+
+          finalVideoUrl = signData.publicUrl
+          payload = {
+            usuario_id: selectedUserId,
+            tipo: "especial",
+            media_tipo: "video",
+            video_url: signData.publicUrl,
+            video_path: signData.path
+          }
+        } else {
+          finalVideoUrl = videoPreviewUrl
+          payload = {
+            usuario_id: selectedUserId,
+            tipo: "especial",
+            media_tipo: "video",
+            video_url: videoPreviewUrl
+          }
+        }
+      } else if (isEspecial) {
+        payload = {
+          usuario_id: selectedUserId,
+          mensagem: "",
+          imagem_base64: processedImageDataUrl || "",
+          orientacao: orientation,
+          tipo: "especial",
+          media_tipo: "image"
+        }
+      }
+
       const res = await fetch("/api/rh-mensagens", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          usuario_id: selectedUserId,
-          mensagem: message.trim(),
-          imagem_base64: processedImageDataUrl || "",
-          orientacao: orientation
-        })
+        body: JSON.stringify(payload)
       })
 
       const data = await res.json()
@@ -494,17 +666,22 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
         throw new Error(data.error || "Falha ao enviar mensagem")
       }
 
-      // Update local state list
-      setUsers(prev => prev.map(u => u.id === selectedUserId ? { ...u, rh_mensagem_destaque: message.trim() } : u))
+      if (!isEspecial) {
+        setUsers(prev => prev.map(u => u.id === selectedUserId ? { ...u, rh_mensagem_destaque: message.trim() } : u))
+      }
       setActiveCommunicado({
-        mensagem: message.trim(),
-        imagem_url: processedImageDataUrl || null,
-        imagem_orientacao: orientation
+        mensagem: isEspecial ? "" : message.trim(),
+        imagem_url: (isEspecial && mediaType === 'video') ? null : (data.imagem_url || processedImageDataUrl || null),
+        imagem_orientacao: orientation,
+        media_tipo: isEspecial ? mediaType : 'image',
+        video_url: (isEspecial && mediaType === 'video') ? finalVideoUrl : null
       })
-      setStatusBanner({ type: 'success', text: 'Mensagem enviada com sucesso!' })
+      setStatusBanner({
+        type: 'success',
+        text: isEspecial ? 'Mensagem Especial enviada com sucesso!' : 'Mensagem enviada com sucesso!'
+      })
 
-      // Dispatch global event for live updates
-      window.dispatchEvent(new Event("shark_hr_celebration_updated"))
+      window.dispatchEvent(new CustomEvent("shark_hr_celebration_updated", { detail: { tipo: mode } }))
 
       if (onSuccess) onSuccess()
 
@@ -529,16 +706,26 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           usuario_id: selectedUserId,
-          action: "clear_user"
+          action: "clear_user",
+          tipo: mode
         })
       })
       if (res.ok) {
         setMessage("")
+        setMediaType('image')
         handleRemoveImage()
+        handleRemoveVideo()
         setActiveCommunicado(null)
-        setUsers(prev => prev.map(u => u.id === selectedUserId ? { ...u, rh_mensagem_destaque: "" } : u))
-        setStatusBanner({ type: 'success', text: 'Mensagem e imagem do colaborador foram apagadas com sucesso!' })
-        window.dispatchEvent(new Event("shark_hr_celebration_updated"))
+        if (!isEspecial) {
+          setUsers(prev => prev.map(u => u.id === selectedUserId ? { ...u, rh_mensagem_destaque: "" } : u))
+        }
+        setStatusBanner({
+          type: 'success',
+          text: isEspecial
+            ? 'Mensagem Especial do colaborador foi apagada com sucesso!'
+            : 'Mensagem e imagem do colaborador foram apagadas com sucesso!'
+        })
+        window.dispatchEvent(new CustomEvent("shark_hr_celebration_updated", { detail: { tipo: mode } }))
         if (onSuccess) onSuccess()
       } else {
         const data = await res.json().catch(() => ({}))
@@ -559,7 +746,7 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
       const res = await fetch("/api/rh-mensagens", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "clear_all" })
+        body: JSON.stringify({ action: "clear_all", tipo: mode })
       })
 
       const data = await res.json()
@@ -569,10 +756,20 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
       }
 
       setMessage("")
+      setMediaType('image')
       handleRemoveImage()
-      setUsers(prev => prev.map(u => ({ ...u, rh_mensagem_destaque: "" })))
-      setStatusBanner({ type: 'success', text: 'Todas as mensagens foram apagadas com sucesso para todos os colaboradores!' })
-      window.dispatchEvent(new Event("shark_hr_celebration_updated"))
+      handleRemoveVideo()
+      setActiveCommunicado(null)
+      if (!isEspecial) {
+        setUsers(prev => prev.map(u => ({ ...u, rh_mensagem_destaque: "" })))
+      }
+      setStatusBanner({
+        type: 'success',
+        text: isEspecial
+          ? 'Todas as Mensagens Especiais foram apagadas com sucesso para todos os colaboradores!'
+          : 'Todas as mensagens foram apagadas com sucesso para todos os colaboradores!'
+      })
+      window.dispatchEvent(new CustomEvent("shark_hr_celebration_updated", { detail: { tipo: mode } }))
       if (onSuccess) onSuccess()
     } catch (err: any) {
       console.error("Erro ao apagar todas as mensagens:", err)
@@ -597,10 +794,12 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                Mensagem do RH
+                {isEspecial ? "Mensagem Especial" : "Mensagem do RH"}
               </h3>
               <p className="text-[12px] sm:text-[13px] text-slate-500 dark:text-slate-400 font-medium">
-                Envie comunicados, mensagens personalizadas ou imagens comemorativas para a equipe
+                {isEspecial
+                  ? "Envie imagens ou vídeos especiais (Stories) para a equipe"
+                  : "Envie comunicados, mensagens personalizadas ou imagens comemorativas para a equipe"}
               </p>
             </div>
           </div>
@@ -642,7 +841,7 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
               <option value="">-- Selecione o colaborador destinatário --</option>
               {users.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.nome} ({u.funcao}) {u.rh_mensagem_destaque ? '📌 [Possui Mensagem Ativa]' : ''}
+                  {u.nome} ({u.funcao}) {!isEspecial && u.rh_mensagem_destaque ? '📌 [Possui Mensagem Ativa]' : ''}
                 </option>
               ))}
             </select>
@@ -654,16 +853,16 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
           </div>
 
           {/* Active Message Alert Notice if selected user has one */}
-          {selectedUser && (selectedUser.rh_mensagem_destaque || activeCommunicado) && (
+          {selectedUser && ((!isEspecial && selectedUser.rh_mensagem_destaque) || activeCommunicado) && (
             <div className="p-3.5 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 rounded-xl flex items-center justify-between gap-3 text-xs">
               <div className="space-y-0.5 min-w-0">
                 <p className="font-extrabold text-amber-950 dark:text-amber-200 text-[11px] uppercase tracking-wide flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <span>Comunicado Ativo no Dashboard deste Colaborador</span>
+                  <span>{isEspecial ? "Mensagem Especial Ativa no Dashboard deste Colaborador" : "Comunicado Ativo no Dashboard deste Colaborador"}</span>
                 </p>
                 <p className="text-amber-900 dark:text-amber-300 text-xs italic truncate">
-                  &ldquo;{activeCommunicado?.mensagem || selectedUser.rh_mensagem_destaque || 'Imagem comemorativa ativa'}&rdquo;
-                  {activeCommunicado?.imagem_url && ' (+ imagem anexa)'}
+                  &ldquo;{(!isEspecial && (activeCommunicado?.mensagem || selectedUser.rh_mensagem_destaque)) || (isEspecial && activeCommunicado?.media_tipo === 'video' && activeCommunicado?.video_url ? 'Vídeo Stories (9:16) ativo' : 'Imagem comemorativa ativa')}&rdquo;
+                  {!isEspecial && activeCommunicado?.imagem_url && ' (+ imagem anexa)'}
                 </p>
               </div>
               <button
@@ -680,184 +879,305 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
           )}
 
           {/* Textarea for Message */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                Mensagem Personalizada:
-              </label>
-              <span className="text-[10px] text-slate-400 font-normal">
-                {message.length} caractere(s)
-              </span>
-            </div>
-            <textarea
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Digite a mensagem para o colaborador (ex: Parabéns pelo excelente trabalho no projeto! / Feliz Aniversário!)..."
-              rows={3}
-              disabled={sending}
-              className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-medium text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F172B] dark:focus:ring-amber-500 transition-all resize-none disabled:opacity-50"
-            />
-          </div>
-
-          {/* Anexo de Imagem (Paisagem 1448x1086 e Vertical 1024x1536 com enquadramento interativo) */}
-          <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
-                Imagem Anexa (Opcional):
-              </label>
-
-              {/* Seletor de Orientações com proporções solicitadas */}
-              <div className="inline-flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleOrientationChange('vertical')}
-                  disabled={sending || isProcessingImage}
-                  className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all text-[11px] cursor-pointer ${
-                    orientation === 'vertical'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs border border-slate-200 dark:border-slate-700 font-extrabold'
-                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                  title="Formato Vertical (1024 x 1536 px)"
-                >
-                  <Smartphone className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Vertical (1024x1536)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleOrientationChange('horizontal')}
-                  disabled={sending || isProcessingImage}
-                  className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all text-[11px] cursor-pointer ${
-                    orientation === 'horizontal'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs border border-slate-200 dark:border-slate-700 font-extrabold'
-                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                  title="Formato Paisagem (1448 x 1086 px)"
-                >
-                  <Monitor className="w-3.5 h-3.5 text-sky-600" />
-                  <span>Paisagem (1448x1086)</span>
-                </button>
+          {!isEspecial && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  Mensagem Personalizada:
+                </label>
+                <span className="text-[10px] text-slate-400 font-normal">
+                  {message.length} caractere(s)
+                </span>
               </div>
+              <textarea
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="Digite a mensagem para o colaborador (ex: Parabéns pelo excelente trabalho no projeto! / Feliz Aniversário!)..."
+                rows={3}
+                disabled={sending}
+                className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-medium text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F172B] dark:focus:ring-amber-500 transition-all resize-none disabled:opacity-50"
+              />
             </div>
+          )}
 
-            {/* Input oculto de arquivo */}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={handleFileChange}
-              className="hidden"
-            />
+          {/* Anexo de Mídia (Imagem no RH ou Imagem/Vídeo mutuamente exclusivos na Mensagem Especial) */}
+          <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+            {isEspecial && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  Tipo de Mídia (Escolha 1 opção):
+                </label>
 
-            {!processedImageDataUrl ? (
-              /* Dropzone / Botão de Seleção */
-              <div
-                onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-slate-200 dark:border-slate-800 hover:border-amber-400 bg-white dark:bg-slate-900/60 rounded-xl p-4 text-center transition-all cursor-pointer group"
-              >
-                {isProcessingImage ? (
-                  <div className="flex flex-col items-center justify-center py-2 space-y-2">
-                    <Loader2 className="w-6 h-6 animate-spin text-amber-500" />
-                    <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Comprimindo e formatando imagem no Canvas...</span>
+                <div className="inline-flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleMediaTypeChange('image')}
+                    disabled={sending || isProcessingImage}
+                    className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all text-[11px] cursor-pointer ${
+                      mediaType === 'image'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs border border-slate-200 dark:border-slate-700 font-extrabold'
+                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Foto / Imagem</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMediaTypeChange('video')}
+                    disabled={sending || isProcessingImage}
+                    className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all text-[11px] cursor-pointer ${
+                      mediaType === 'video'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs border border-slate-200 dark:border-slate-700 font-extrabold'
+                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Video className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Vídeo (Stories 9:16)</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isEspecial && mediaType === 'video' ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <Video className="w-3.5 h-3.5 text-rose-500" />
+                    Vídeo Anexo (Proporção Stories 9:16):
+                  </label>
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    Instagram Stories (9:16) • Máx. 50 MB
+                  </span>
+                </div>
+
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime"
+                  onChange={handleVideoChange}
+                  className="hidden"
+                />
+
+                {!videoPreviewUrl ? (
+                  <div
+                    onClick={() => videoInputRef.current?.click()}
+                    className="border-2 border-dashed border-slate-200 dark:border-slate-800 hover:border-amber-400 bg-white dark:bg-slate-900/60 rounded-xl p-4 text-center transition-all cursor-pointer group"
+                  >
+                    <div className="flex flex-col items-center justify-center space-y-1.5">
+                      <div className="w-10 h-10 rounded-full bg-slate-50 dark:bg-slate-800 shadow-xs border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 group-hover:text-amber-600 group-hover:scale-105 transition-transform">
+                        <Video className="w-5 h-5" />
+                      </div>
+                      <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Clique para anexar vídeo (Stories 9:16)
+                      </p>
+                      <p className="text-[10px] text-slate-400 font-medium">
+                        Suporta MP4, WEBM ou MOV • Proporção Stories do Instagram (9:16) • Máximo 50 MB
+                      </p>
+                    </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col items-center justify-center space-y-1.5">
-                    <div className="w-10 h-10 rounded-full bg-slate-50 dark:bg-slate-800 shadow-xs border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 group-hover:text-amber-600 group-hover:scale-105 transition-transform">
-                      <Upload className="w-5 h-5" />
+                  <div className="p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+                    <div className="flex items-center justify-end text-xs">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => videoInputRef.current?.click()}
+                          disabled={sending}
+                          className="text-[11px] font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
+                          title="Substituir vídeo"
+                        >
+                          <RefreshCw className="w-3 h-3" /> Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRemoveVideo}
+                          disabled={sending}
+                          className="text-[11px] font-bold text-rose-600 hover:text-rose-800 flex items-center gap-1 cursor-pointer transition-colors ml-2"
+                          title="Remover vídeo"
+                        >
+                          <Trash2 className="w-3 h-3" /> Remover anexo
+                        </button>
+                      </div>
                     </div>
-                    <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                      Clique para anexar imagem comemorativa
-                    </p>
-                    <p className="text-[10px] text-slate-400 font-medium">
-                      Suporta JPG, PNG ou WEBP • Formatos: Paisagem (1448x1086) ou Vertical (1024x1536) • Peso ultraleve (&lt; 180 KB)
-                    </p>
+
+                    <div className="w-full flex flex-col items-center bg-slate-900 rounded-xl p-3 overflow-hidden">
+                      <div className="relative overflow-hidden rounded-lg shadow-inner bg-black aspect-[9/16] max-h-72 w-auto">
+                        <video
+                          src={videoPreviewUrl}
+                          controls
+                          playsInline
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    </div>
                   </div>
                 )}
-              </div>
+              </>
             ) : (
-              /* Pré-visualização com Proporção Real, Ajuste de Enquadramento e Botões */
-              <div className="p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
-                <div className="flex items-center justify-end text-xs">
-                  <div className="flex items-center gap-2">
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
+                    {isEspecial ? "Imagem Anexa:" : "Imagem Anexa (Opcional):"}
+                  </label>
+
+                  {/* Seletor de Orientações com proporções solicitadas */}
+                  <div className="inline-flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold shrink-0">
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
+                      onClick={() => handleOrientationChange('vertical')}
                       disabled={sending || isProcessingImage}
-                      className="text-[11px] font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
-                      title="Substituir foto"
+                      className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all text-[11px] cursor-pointer ${
+                        orientation === 'vertical'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs border border-slate-200 dark:border-slate-700 font-extrabold'
+                          : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                      title={isEspecial ? "Formato Vertical (1080 x 1350 px)" : "Formato Vertical (1024 x 1536 px)"}
                     >
-                      <RefreshCw className="w-3 h-3" /> Trocar
+                      <Smartphone className="w-3.5 h-3.5 text-amber-600" />
+                      <span>{isEspecial ? "Vertical (1080x1350)" : "Vertical (1024x1536)"}</span>
                     </button>
                     <button
                       type="button"
-                      onClick={handleRemoveImage}
-                      disabled={sending}
-                      className="text-[11px] font-bold text-rose-600 hover:text-rose-800 flex items-center gap-1 cursor-pointer transition-colors ml-2"
-                      title="Remover anexo"
+                      onClick={() => handleOrientationChange('horizontal')}
+                      disabled={sending || isProcessingImage}
+                      className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all text-[11px] cursor-pointer ${
+                        orientation === 'horizontal'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs border border-slate-200 dark:border-slate-700 font-extrabold'
+                          : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                      title="Formato Paisagem (1448 x 1086 px)"
                     >
-                      <Trash2 className="w-3 h-3" /> Remover anexo
+                      <Monitor className="w-3.5 h-3.5 text-sky-600" />
+                      <span>Paisagem (1448x1086)</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Box de Pré-visualização com recurso de Clicar, Segurar e Posicionar para Enquadramento */}
-                <div className="w-full flex flex-col items-center bg-slate-900 rounded-xl p-3 overflow-hidden select-none">
-                  <div
-                    ref={previewContainerRef}
-                    onMouseDown={(e) => handleDragStart(e.clientX, e.clientY)}
-                    onMouseMove={(e) => handleDragMove(e.clientX, e.clientY)}
-                    onMouseUp={handleDragEnd}
-                    onMouseLeave={handleDragEnd}
-                    onTouchStart={(e) => {
-                      if (e.touches[0]) handleDragStart(e.touches[0].clientX, e.touches[0].clientY)
-                    }}
-                    onTouchMove={(e) => {
-                      if (e.touches[0]) handleDragMove(e.touches[0].clientX, e.touches[0].clientY)
-                    }}
-                    onTouchEnd={handleDragEnd}
-                    className={`relative overflow-hidden rounded-lg shadow-inner bg-black cursor-grab active:cursor-grabbing touch-none ${
-                      orientation === 'vertical' 
-                        ? 'aspect-[1024/1536] max-h-64 w-auto' 
-                        : 'aspect-[1448/1086] w-full max-h-56'
-                    }`}
-                    title="Clique, segure e arraste para posicionar a imagem"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={selectedImageOriginal || processedImageDataUrl}
-                      alt="Pré-visualização do comunicado"
-                      draggable={false}
-                      className="w-full h-full object-cover pointer-events-none select-none transition-none"
-                      style={{
-                        objectPosition: `${cropPosition.x * 100}% ${cropPosition.y * 100}%`
-                      }}
-                    />
+                {/* Input oculto de arquivo */}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
 
-                    {/* Dica de posicionamento sobreposta */}
-                    <div className="absolute bottom-2 inset-x-2 pointer-events-none flex items-center justify-center">
-                      <span className="bg-black/60 backdrop-blur-xs text-white/90 text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-xs border border-white/10">
-                        <Move className="w-2.5 h-2.5" />
-                        {isDraggingImage ? "Reposicionando..." : "Arraste para enquadrar"}
-                      </span>
+                {!processedImageDataUrl ? (
+                  /* Dropzone / Botão de Seleção */
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    className="border-2 border-dashed border-slate-200 dark:border-slate-800 hover:border-amber-400 bg-white dark:bg-slate-900/60 rounded-xl p-4 text-center transition-all cursor-pointer group"
+                  >
+                    {isProcessingImage ? (
+                      <div className="flex flex-col items-center justify-center py-2 space-y-2">
+                        <Loader2 className="w-6 h-6 animate-spin text-amber-500" />
+                        <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Comprimindo e formatando imagem no Canvas...</span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center space-y-1.5">
+                        <div className="w-10 h-10 rounded-full bg-slate-50 dark:bg-slate-800 shadow-xs border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 group-hover:text-amber-600 group-hover:scale-105 transition-transform">
+                          <Upload className="w-5 h-5" />
+                        </div>
+                        <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Clique para anexar imagem comemorativa
+                        </p>
+                        <p className="text-[10px] text-slate-400 font-medium">
+                          {isEspecial
+                            ? "Suporta JPG, PNG ou WEBP • Formatos: Paisagem (1448x1086) ou Vertical (1080x1350) • Peso ultraleve (< 180 KB)"
+                            : "Suporta JPG, PNG ou WEBP • Formatos: Paisagem (1448x1086) ou Vertical (1024x1536) • Peso ultraleve (< 180 KB)"}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* Pré-visualização com Proporção Real, Ajuste de Enquadramento e Botões */
+                  <div className="p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+                    <div className="flex items-center justify-end text-xs">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={sending || isProcessingImage}
+                          className="text-[11px] font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
+                          title="Substituir foto"
+                        >
+                          <RefreshCw className="w-3 h-3" /> Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRemoveImage}
+                          disabled={sending}
+                          className="text-[11px] font-bold text-rose-600 hover:text-rose-800 flex items-center gap-1 cursor-pointer transition-colors ml-2"
+                          title="Remover anexo"
+                        >
+                          <Trash2 className="w-3 h-3" /> Remover anexo
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Box de Pré-visualização com recurso de Clicar, Segurar e Posicionar para Enquadramento */}
+                    <div className="w-full flex flex-col items-center bg-slate-900 rounded-xl p-3 overflow-hidden select-none">
+                      <div
+                        ref={previewContainerRef}
+                        onMouseDown={(e) => handleDragStart(e.clientX, e.clientY)}
+                        onMouseMove={(e) => handleDragMove(e.clientX, e.clientY)}
+                        onMouseUp={handleDragEnd}
+                        onMouseLeave={handleDragEnd}
+                        onTouchStart={(e) => {
+                          if (e.touches[0]) handleDragStart(e.touches[0].clientX, e.touches[0].clientY)
+                        }}
+                        onTouchMove={(e) => {
+                          if (e.touches[0]) handleDragMove(e.touches[0].clientX, e.touches[0].clientY)
+                        }}
+                        onTouchEnd={handleDragEnd}
+                        className={`relative overflow-hidden rounded-lg shadow-inner bg-black cursor-grab active:cursor-grabbing touch-none ${
+                          orientation === 'vertical'
+                            ? (isEspecial ? 'aspect-[1080/1350] max-h-64 w-auto' : 'aspect-[1024/1536] max-h-64 w-auto')
+                            : 'aspect-[1448/1086] w-full max-h-56'
+                        }`}
+                        title="Clique, segure e arraste para posicionar a imagem"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={selectedImageOriginal || processedImageDataUrl}
+                          alt="Pré-visualização do comunicado"
+                          draggable={false}
+                          className="w-full h-full object-cover pointer-events-none select-none transition-none"
+                          style={{
+                            objectPosition: `${cropPosition.x * 100}% ${cropPosition.y * 100}%`
+                          }}
+                        />
+
+                        {/* Dica de posicionamento sobreposta */}
+                        <div className="absolute bottom-2 inset-x-2 pointer-events-none flex items-center justify-center">
+                          <span className="bg-black/60 backdrop-blur-xs text-white/90 text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-xs border border-white/10">
+                            <Move className="w-2.5 h-2.5" />
+                            {isDraggingImage ? "Reposicionando..." : "Arraste para enquadrar"}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Botão de Centralizar (quando enquadramento foi alterado) */}
+                      {(cropPosition.x !== 0.5 || cropPosition.y !== 0.5) && (
+                        <div className="w-full flex items-center justify-end pt-2 px-1 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={handleResetCrop}
+                            className="text-[10px] font-bold text-amber-400 hover:text-amber-300 underline cursor-pointer"
+                            title="Resetar enquadramento ao centro"
+                          >
+                            Centralizar
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
-
-                  {/* Botão de Centralizar (quando enquadramento foi alterado) */}
-                  {(cropPosition.x !== 0.5 || cropPosition.y !== 0.5) && (
-                    <div className="w-full flex items-center justify-end pt-2 px-1 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={handleResetCrop}
-                        className="text-[10px] font-bold text-amber-400 hover:text-amber-300 underline cursor-pointer"
-                        title="Resetar enquadramento ao centro"
-                      >
-                        Centralizar
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -892,7 +1212,7 @@ export function RHMessagingModal({ isOpen, onClose, onSuccess, initialUserId, in
             <button
               type="button"
               onClick={handleSend}
-              disabled={sending || !selectedUserId || (!message.trim() && !processedImageDataUrl)}
+              disabled={sending || !selectedUserId || (isEspecial ? (mediaType === 'video' ? (!selectedVideoFile && !videoPreviewUrl) : !processedImageDataUrl) : (!message.trim() && !processedImageDataUrl))}
               className="h-10 px-6 text-xs font-bold bg-[#0F172B] hover:bg-slate-800 text-white rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
             >
               {sending ? (

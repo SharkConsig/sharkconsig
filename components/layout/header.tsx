@@ -91,6 +91,7 @@ export function Header({ title, children, hideQuickLinks = false }: HeaderProps)
   const [activeApoios, setActiveApoios] = useState<ApoioRequest[]>([])
   const [isApoioModalOpen, setIsApoioModalOpen] = useState(false)
   const [isRHMessagingOpen, setIsRHMessagingOpen] = useState(false)
+  const [isEspecialMessagingOpen, setIsEspecialMessagingOpen] = useState(false)
 
   // Histórico de Apoio para Admin
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false)
@@ -447,14 +448,24 @@ export function Header({ title, children, hideQuickLinks = false }: HeaderProps)
         )}
 
         {(perfil?.role?.toLowerCase() === 'recursos humanos' || isRecursosHumanos) && (
-          <button
-            type="button"
-            onClick={() => setIsRHMessagingOpen(true)}
-            className="h-9 px-4 text-xs font-bold text-white bg-[#171717] hover:bg-black rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap mr-2"
-          >
-            <MessageSquareText className="w-4 h-4" />
-            Mensagem do RH
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setIsRHMessagingOpen(true)}
+              className="h-9 px-4 text-xs font-bold text-white bg-[#171717] hover:bg-black rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap mr-2"
+            >
+              <MessageSquareText className="w-4 h-4" />
+              Mensagem do RH
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsEspecialMessagingOpen(true)}
+              className="h-9 px-4 text-xs font-bold text-white bg-[#171717] hover:bg-black rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap mr-2"
+            >
+              <MessageSquareText className="w-4 h-4" />
+              Mensagem Especial
+            </button>
+          </>
         )}
 
         {/* Botão Relatar Situação (para todos os usuários) / Situações Relatadas (para Administrador) */}
@@ -925,6 +936,13 @@ export function Header({ title, children, hideQuickLinks = false }: HeaderProps)
       <RHMessagingModal
         isOpen={isRHMessagingOpen}
         onClose={() => setIsRHMessagingOpen(false)}
+      />
+
+      {/* Modal Módulo de Mensagem Especial */}
+      <RHMessagingModal
+        isOpen={isEspecialMessagingOpen}
+        onClose={() => setIsEspecialMessagingOpen(false)}
+        mode="especial"
       />
 
       {/* Pop-up de Mensagem Recebida do RH para o Colaborador */}

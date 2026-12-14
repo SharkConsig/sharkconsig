@@ -67,7 +67,7 @@ export default function UsuariosPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [filtroFuncao, setFiltroFuncao] = useState("todas")
   const [filtroRegime, setFiltroRegime] = useState("todos")
-  const [filtroStatus, setFiltroStatus] = useState("todos")
+  const [filtroStatus, setFiltroStatus] = useState("ativo")
   const [buscaNome, setBuscaNome] = useState("")
 
   // Pagination State
