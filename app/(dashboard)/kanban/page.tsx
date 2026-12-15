@@ -2579,6 +2579,85 @@ export default function KanbanPage() {
   const [clientTypedProposalsHistory, setClientTypedProposalsHistory] = useState<Record<string, any>[]>([])
   const [isLoadingClientTypedProposalsHistory, setIsLoadingClientTypedProposalsHistory] = useState(false)
 
+  const normalizeOperatorName = (name?: string | null) =>
+    (name || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim()
+
+  const getOperatorNameTokens = (name?: string | null) => {
+    const connectors = new Set(["de", "da", "do", "dos", "das", "e"])
+    return normalizeOperatorName(name)
+      .split(" ")
+      .filter(token => token.length > 0 && !connectors.has(token))
+  }
+
+  const isOperatorNameMatch = (targetName?: string | null, itemName?: string | null) => {
+    const cleanTarget = normalizeOperatorName(targetName)
+    const cleanItem = normalizeOperatorName(itemName)
+    if (!cleanTarget || !cleanItem) return false
+    if (cleanTarget === cleanItem) return true
+
+    const targetTokens = getOperatorNameTokens(targetName)
+    const itemTokens = getOperatorNameTokens(itemName)
+    if (targetTokens.length < 2 || itemTokens.length < 2) return false
+    if (targetTokens[0] !== itemTokens[0]) return false
+
+    const targetSurnames = targetTokens.slice(1)
+    const itemSurnames = itemTokens.slice(1)
+    const sameLastSurname = targetSurnames[targetSurnames.length - 1] === itemSurnames[itemSurnames.length - 1]
+    const targetSubsetOfItem = targetSurnames.every(t => itemSurnames.includes(t))
+    const itemSubsetOfTarget = itemSurnames.every(t => targetSurnames.includes(t))
+    return sameLastSurname || targetSubsetOfItem || itemSubsetOfTarget
+  }
+
+  const isKanbanOperatorMatch = (
+    targetIds: Array<string | null | undefined>,
+    targetNames: Array<string | null | undefined>,
+    itemIds: Array<string | null | undefined>,
+    itemNames: Array<string | null | undefined>
+  ) => {
+    const cleanTargetIds = targetIds.map(id => (id ? String(id).trim().toLowerCase() : "")).filter(Boolean)
+    const cleanItemIds = itemIds.map(id => (id ? String(id).trim().toLowerCase() : "")).filter(Boolean)
+
+    if (cleanTargetIds.length > 0 && cleanItemIds.length > 0) {
+      return cleanItemIds.some(iId => cleanTargetIds.includes(iId))
+    }
+
+    for (const tName of targetNames) {
+      if (!tName) continue
+      for (const iName of itemNames) {
+        if (!iName) continue
+        if (isOperatorNameMatch(tName, iName)) return true
+      }
+    }
+    return false
+  }
+
+  const getModalOperatorTarget = (ticket: any) => {
+    const meta = parseMetadata(ticket?.descricao)
+    const targetUserId = (ticket?.user_id || (meta as any)?.user_id || "").trim()
+    const targetUserName = (
+      ticket?.user_nome ||
+      ticket?.responsavel_nome ||
+      ticket?.corretor_nome ||
+      (meta as any)?.user_nome ||
+      (meta as any)?.operador_nome ||
+      perfil?.nome ||
+      ""
+    ).trim()
+    const targetIds = [
+      targetUserId,
+      ...(targetUserId && user?.id && targetUserId === user.id && perfil?.id ? [perfil.id] : []),
+      ...(!targetUserId && perfil?.id ? [perfil.id] : []),
+      ...(!targetUserId && user?.id ? [user.id] : [])
+    ].filter(Boolean)
+    const targetNames = [targetUserName].filter(Boolean)
+    return { targetIds, targetNames }
+  }
+
   // Carregar histórico de atendimentos e propostas para o cliente do modal de atendimento
   useEffect(() => {
     if (!atendimentoModalTicket) {
@@ -2597,34 +2676,10 @@ export default function KanbanPage() {
       return
     }
 
-    const ticketMeta = parseMetadata(atendimentoModalTicket.descricao)
-    const targetUserId = (atendimentoModalTicket.user_id || (ticketMeta as any)?.user_id || "").trim()
-    const targetUserName = (
-      atendimentoModalTicket.user_nome || 
-      (atendimentoModalTicket as any).responsavel_nome || 
-      (atendimentoModalTicket as any).corretor_nome || 
-      (ticketMeta as any)?.user_nome || 
-      (ticketMeta as any)?.operador_nome || 
-      perfil?.nome || 
-      ""
-    ).trim()
+    const { targetIds: opTargetIds, targetNames: opTargetNames } = getModalOperatorTarget(atendimentoModalTicket)
 
-    const isOperatorMatch = (itemUserId?: string | null, itemUserName?: string | null, itemUserEmail?: string | null) => {
-      if (targetUserId && itemUserId && String(itemUserId) === String(targetUserId)) {
-        return true
-      }
-      const cleanTarget = targetUserName.toLowerCase().trim()
-      const cleanItem = (itemUserName || "").toLowerCase().trim()
-      if (cleanTarget && cleanItem) {
-        if (cleanTarget === cleanItem) return true
-        const targetParts = cleanTarget.split(/\s+/).filter(Boolean)
-        const itemParts = cleanItem.split(/\s+/).filter(Boolean)
-        if (targetParts.length > 0 && itemParts.length > 0 && targetParts[0] === itemParts[0]) {
-          if (targetParts.length === 1 || itemParts.length === 1) return true
-          if (targetParts.some(tp => itemParts.includes(tp))) return true
-        }
-      }
-      return false
+    const isOperatorMatch = (itemUserId?: string | null, itemUserName?: string | null, _itemUserEmail?: string | null) => {
+      return isKanbanOperatorMatch(opTargetIds, opTargetNames, [itemUserId], [itemUserName])
     }
 
     let isMounted = true
@@ -2699,7 +2754,11 @@ export default function KanbanPage() {
     const loadTypedProposals = async () => {
       setIsLoadingClientTypedProposalsHistory(true)
       try {
-        const cpfs = Array.from(new Set([cleanCpf, rawCpf].filter(Boolean)))
+        const paddedCpf = cleanCpf.padStart(11, "0")
+        const formattedCpf = paddedCpf.length === 11
+          ? `${paddedCpf.slice(0, 3)}.${paddedCpf.slice(3, 6)}.${paddedCpf.slice(6, 9)}-${paddedCpf.slice(9)}`
+          : ""
+        const cpfs = Array.from(new Set([cleanCpf, paddedCpf, rawCpf, formattedCpf].filter(Boolean)))
         const { data, error: fetchErr } = await supabase
           .from('propostas')
           .select('*')
@@ -6099,12 +6158,22 @@ export default function KanbanPage() {
           return !isNaN(chTs) && chTs > reactTs
         })
       : clientTicketsHistory.length > 0
+    const { targetIds: opTargetIds, targetNames: opTargetNames } = getModalOperatorTarget(atendimentoModalTicket)
+    const operatorTypedProposals = clientTypedProposalsHistory.filter((p: any) =>
+      isKanbanOperatorMatch(
+        opTargetIds,
+        opTargetNames,
+        [p.corretor_id, p.user_id, p.estagiario_colaborador_id],
+        [p.corretor, p.nome_corretor, p.user_nome, p.estagiario_colaborador_nome]
+      )
+    )
     const hasProposta = hasValidReactTs
-      ? clientProposalsHistory.some((p: any) => {
-          const pTs = p?.created_at ? new Date(String(p.created_at)).getTime() : 0
+      ? operatorTypedProposals.some((p: any) => {
+          const pDate = p?.created_at || p?.data_digitacao
+          const pTs = pDate ? new Date(String(pDate)).getTime() : 0
           return !isNaN(pTs) && pTs > reactTs
         })
-      : (clientProposalsHistory.length > 0 || Boolean((meta as any)?.proposta_id || (meta as any)?.proposta_numero))
+      : (operatorTypedProposals.length > 0 || Boolean((meta as any)?.proposta_id || (meta as any)?.proposta_numero))
     setLeadModalAttendanceContext({ hasChamado, hasProposta, reactivatedAt })
 
     setAtendimentoModalTicket(null)
@@ -9716,12 +9785,22 @@ export default function KanbanPage() {
                     return !isNaN(chTs) && chTs > modalReactTs
                   })
                 : clientTicketsHistory.length > 0
+              const { targetIds: modalOpTargetIds, targetNames: modalOpTargetNames } = getModalOperatorTarget(atendimentoModalTicket)
+              const operatorTypedProposalsNoAtendimento = clientTypedProposalsHistory.filter((p: any) =>
+                isKanbanOperatorMatch(
+                  modalOpTargetIds,
+                  modalOpTargetNames,
+                  [p.corretor_id, p.user_id, p.estagiario_colaborador_id],
+                  [p.corretor, p.nome_corretor, p.user_nome, p.estagiario_colaborador_nome]
+                )
+              )
               const hasPropostaNoAtendimento = hasValidModalReactTs
-                ? clientProposalsHistory.some((p: any) => {
-                    const pTs = p?.created_at ? new Date(String(p.created_at)).getTime() : 0
+                ? operatorTypedProposalsNoAtendimento.some((p: any) => {
+                    const pDate = p?.created_at || p?.data_digitacao
+                    const pTs = pDate ? new Date(String(pDate)).getTime() : 0
                     return !isNaN(pTs) && pTs > modalReactTs
                   })
-                : (clientProposalsHistory.length > 0 || Boolean((modalMeta as any)?.proposta_id || (modalMeta as any)?.proposta_numero))
+                : (operatorTypedProposalsNoAtendimento.length > 0 || Boolean((modalMeta as any)?.proposta_id || (modalMeta as any)?.proposta_numero))
               const hasChamadoOuPropostaNoAtendimento = hasChamadoNoAtendimento || hasPropostaNoAtendimento
 
               const convenioOrigemDisplay = resolvedConvenio || formatConvenioOrigem(atendimentoModalTicket.convenio || modalMeta.convenio) || "Não informado"

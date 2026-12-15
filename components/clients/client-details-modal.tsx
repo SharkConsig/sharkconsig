@@ -353,8 +353,9 @@ export function ClientDetailsModal({
 
         const hasMatch = data.some((ch: any) => {
           const chUserId = ch.user_id ? String(ch.user_id).trim().toLowerCase() : ""
-          if (currentUserId && chUserId && chUserId === currentUserId) return true
-          if (currentPerfilId && chUserId && chUserId === currentPerfilId) return true
+          if (chUserId && (currentUserId || currentPerfilId)) {
+            return chUserId === currentUserId || chUserId === currentPerfilId
+          }
 
           const chUserName = (ch.user_nome || "").trim().toLowerCase()
           if (chUserName) {
@@ -363,11 +364,32 @@ export function ClientDetailsModal({
             if (currentUsername && chUserName === currentUsername) return true
 
             if (currentUserName) {
-              if (chUserName.includes(currentUserName) || currentUserName.includes(chUserName)) return true
-              const uParts = currentUserName.split(/\s+/).filter(Boolean)
-              const chParts = chUserName.split(/\s+/).filter(Boolean)
-              if (uParts.length > 0 && chParts.length > 0 && uParts[0] === chParts[0]) {
-                if (uParts.length === 1 || chParts.length === 1 || uParts[uParts.length - 1] === chParts[chParts.length - 1]) {
+              const normalizeName = (val: string) =>
+                val
+                  .normalize("NFD")
+                  .replace(/[\u0300-\u036f]/g, "")
+                  .toLowerCase()
+                  .replace(/\s+/g, " ")
+                  .trim()
+              const connectors = new Set(["de", "da", "do", "dos", "das", "e"])
+              const getTokens = (val: string) =>
+                normalizeName(val)
+                  .split(" ")
+                  .filter(t => t.length > 0 && !connectors.has(t))
+
+              const normU = normalizeName(currentUserName)
+              const normCh = normalizeName(chUserName)
+              if (normU && normCh && normU === normCh) return true
+
+              const uParts = getTokens(currentUserName)
+              const chParts = getTokens(chUserName)
+              if (uParts.length >= 2 && chParts.length >= 2 && uParts[0] === chParts[0]) {
+                const uSurnames = uParts.slice(1)
+                const chSurnames = chParts.slice(1)
+                const sameLastSurname = uSurnames[uSurnames.length - 1] === chSurnames[chSurnames.length - 1]
+                const uSubsetOfCh = uSurnames.every(t => chSurnames.includes(t))
+                const chSubsetOfU = chSurnames.every(t => uSurnames.includes(t))
+                if (sameLastSurname || uSubsetOfCh || chSubsetOfU) {
                   return true
                 }
               }
