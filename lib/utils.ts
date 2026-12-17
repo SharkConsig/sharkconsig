@@ -69,3 +69,37 @@ export function formatShortName(name: string | null | undefined): string {
   return `${firstName} ${lastName.charAt(0)}.`;
 }
 
+export function isArthurVieciliName(value?: string | null): boolean {
+  if (!value) return false;
+  const norm = value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  return norm.includes("arthur") && norm.includes("viecili");
+}
+
+export function isPJActingAsEstagio(
+  userOrName?:
+    | string
+    | {
+        nome?: string | null;
+        name?: string | null;
+        nome_completo?: string | null;
+        username?: string | null;
+        email?: string | null;
+      }
+    | null
+): boolean {
+  if (!userOrName) return false;
+  if (typeof userOrName === "string") {
+    return isArthurVieciliName(userOrName);
+  }
+  return Boolean(
+    isArthurVieciliName(userOrName.nome) ||
+      isArthurVieciliName(userOrName.name) ||
+      isArthurVieciliName(userOrName.nome_completo) ||
+      isArthurVieciliName(userOrName.username) ||
+      isArthurVieciliName(userOrName.email)
+  );
+}

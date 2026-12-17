@@ -163,6 +163,23 @@ interface AdminStats {
   ticketStats?: TicketStats
 }
 
+const hasRankingActivity = (item: {
+  approvedTicketsCount?: number
+  totalPaid?: number
+  countPaid?: number
+  totalInProcess?: number
+  countInProcess?: number
+  totalToday?: number
+  countToday?: number
+}) =>
+  (item.approvedTicketsCount || 0) > 0 ||
+  (item.totalPaid || 0) > 0 ||
+  (item.countPaid || 0) > 0 ||
+  (item.totalInProcess || 0) > 0 ||
+  (item.countInProcess || 0) > 0 ||
+  (item.totalToday || 0) > 0 ||
+  (item.countToday || 0) > 0
+
 interface HRDashboardProps {
   stats?: AdminStats | null
   isLoading?: boolean
@@ -643,6 +660,10 @@ export function HRDashboard({
   const progressPercent = monthlyGoal > 0 ? Math.round((monthlyProduced / monthlyGoal) * 100) : 0
   const remainingValue = Math.max(0, monthlyGoal - monthlyProduced)
   const brokerRankings = stats?.brokerRankings || []
+  const visibleBrokerRankings = React.useMemo(
+    () => (brokerRankings || []).filter(hasRankingActivity),
+    [brokerRankings]
+  )
 
   return (
     <div className="space-y-8 animate-fade-in text-slate-800">
@@ -674,18 +695,8 @@ export function HRDashboard({
         </motion.div>
 
         {/* GREETINGS HERO (Located on the right side of the photo) */}
-        <div className="md:col-span-9 relative overflow-hidden rounded-[24px] border border-sky-100/90 bg-white shadow-sm flex flex-col justify-center md:justify-start p-6 sm:p-8 md:pt-10 min-h-[164px] lg:min-h-[200px]">
-          <img
-            src="/images/christmas-hero-banner.jpg"
-            alt="Cenário natalino SharkConsig"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover object-right-bottom pointer-events-none select-none"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-r from-[#F8FAFC]/95 via-[#F8FAFC]/88 via-36% to-transparent to-54% pointer-events-none"
-          />
-          <div className="relative z-10 max-w-[310px] lg:max-w-[370px] space-y-2.5">
+        <div className="md:col-span-9 relative overflow-hidden rounded-[24px] border border-slate-200 bg-white shadow-sm flex flex-col justify-center p-6 sm:p-8 min-h-[164px] lg:min-h-[200px]">
+          <div className="relative z-10 max-w-2xl space-y-2.5">
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight uppercase text-[#1C2643]">
               Olá, {firstName}
             </h1>
@@ -1084,7 +1095,7 @@ export function HRDashboard({
                   Atualizando Rankings...
                 </p>
               </div>
-            ) : brokerRankings && brokerRankings.length > 0 ? (
+            ) : visibleBrokerRankings.length > 0 ? (
               <table className="w-full text-left border-collapse min-w-[800px]">
                 <thead>
                   <tr className="bg-slate-50/50 border-b border-slate-200">
@@ -1096,7 +1107,7 @@ export function HRDashboard({
                   </tr>
                 </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {brokerRankings.map((rank, idx) => {
+                    {visibleBrokerRankings.map((rank, idx) => {
                       const isUser = rank.corretor_id === perfil?.id
                       const position = idx + 1
                       const isSupervisorRow = rank.funcao?.toLowerCase() === "supervisor"
@@ -1292,53 +1303,57 @@ export function HRDashboard({
                                     </h4>
                                   </div>
 
-                                  {(!rank.colaboracoes?.estagiarios || rank.colaboracoes.estagiarios.length === 0) ? (
-                                    <p className="text-[10px] font-bold text-slate-400 italic">Nenhum colaborador estágio ou PJ ativo neste período.</p>
-                                  ) : (
-                                    <div className="space-y-2">
-                                      {rank.colaboracoes.estagiarios.map((est, idx) => (
-                                        <div key={est.estagiario_id} className="grid grid-cols-5 gap-4 text-slate-600 bg-emerald-50/20 p-3 border border-slate-50 shadow-sm rounded-2xl hover:bg-emerald-50/40 transition-colors">
-                                          <div className="font-extrabold text-[10px] text-[#1C2643] truncate flex flex-col justify-center min-w-0">
-                                            <div className="flex items-center gap-1.5">
-                                              <span className="text-[9px] font-black text-[#1C2643]/70 bg-slate-100 border border-slate-200 rounded px-1 shrink-0 min-w-[18px] text-center">
-                                                {idx + 1}º
-                                              </span>
-                                              {est.isPJ ? (
-                                                <Briefcase className="w-4.5 h-4.5 text-blue-500 shrink-0" />
-                                              ) : (
-                                                <GraduationCap className="w-4.5 h-4.5 text-emerald-500 shrink-0" />
+                                  {(() => {
+                                    const activeGroupMembers = (rank.colaboracoes?.estagiarios || []).filter(hasRankingActivity)
+                                    if (activeGroupMembers.length === 0) {
+                                      return <p className="text-[10px] font-bold text-slate-400 italic">Nenhum colaborador estágio ou PJ ativo neste período.</p>
+                                    }
+                                    return (
+                                      <div className="space-y-2">
+                                        {activeGroupMembers.map((est, idx) => (
+                                          <div key={est.estagiario_id} className="grid grid-cols-5 gap-4 text-slate-600 bg-emerald-50/20 p-3 border border-slate-50 shadow-sm rounded-2xl hover:bg-emerald-50/40 transition-colors">
+                                            <div className="font-extrabold text-[10px] text-[#1C2643] truncate flex flex-col justify-center min-w-0">
+                                              <div className="flex items-center gap-1.5">
+                                                <span className="text-[9px] font-black text-[#1C2643]/70 bg-slate-100 border border-slate-200 rounded px-1 shrink-0 min-w-[18px] text-center">
+                                                  {idx + 1}º
+                                                </span>
+                                                {est.isPJ ? (
+                                                  <Briefcase className="w-4.5 h-4.5 text-blue-500 shrink-0" />
+                                                ) : (
+                                                  <GraduationCap className="w-4.5 h-4.5 text-emerald-500 shrink-0" />
+                                                )}
+                                                <span className="truncate">{formatName(est.nome)}</span>
+                                                <span className="text-[8px] text-slate-400 ml-1.5 font-bold uppercase shrink-0">
+                                                  ({est.isPJ ? "PJ" : "ESTÁGIO"})
+                                                </span>
+                                              </div>
+                                              {est.supervisor && (
+                                                <span className="text-[8px] font-bold text-slate-400 mt-0.5 pl-6 block shrink-0">
+                                                  SUP: {formatName(est.supervisor)}
+                                                </span>
                                               )}
-                                              <span className="truncate">{formatName(est.nome)}</span>
-                                              <span className="text-[8px] text-slate-400 ml-1.5 font-bold uppercase shrink-0">
-                                                ({est.isPJ ? "PJ" : "ESTÁGIO"})
-                                              </span>
                                             </div>
-                                            {est.supervisor && (
-                                              <span className="text-[8px] font-bold text-slate-400 mt-0.5 pl-6 block shrink-0">
-                                                SUP: {formatName(est.supervisor)}
-                                              </span>
-                                            )}
+                                            <div className="text-right">
+                                              <div className="text-[11.5px] text-[#1C2643] font-extrabold">{est.approvedTicketsCount || 0}</div>
+                                              <div className="text-[8.5px] text-slate-400 font-bold uppercase">Chamados</div>
+                                            </div>
+                                            <div className="text-right">
+                                              <div className="text-[11.5px] text-emerald-600 font-extrabold">{formatCurrency(est.totalPaid)}</div>
+                                              <div className="text-[8.5px] text-slate-400 font-bold uppercase">{est.countPaid} PG</div>
+                                            </div>
+                                            <div className="text-right">
+                                              <div className="text-[11.5px] text-orange-600 font-extrabold">{formatCurrency(est.totalInProcess)}</div>
+                                              <div className="text-[8.5px] text-slate-400 font-bold uppercase">{est.countInProcess} AND</div>
+                                            </div>
+                                            <div className="text-right">
+                                              <div className="text-[11.5px] text-blue-600 font-extrabold">{formatCurrency(est.totalToday)}</div>
+                                              <div className="text-[8.5px] text-slate-400 font-bold uppercase">{est.countToday} DIG</div>
+                                            </div>
                                           </div>
-                                          <div className="text-right">
-                                            <div className="text-[11.5px] text-[#1C2643] font-extrabold">{est.approvedTicketsCount || 0}</div>
-                                            <div className="text-[8.5px] text-slate-400 font-bold uppercase">Chamados</div>
-                                          </div>
-                                          <div className="text-right">
-                                            <div className="text-[11.5px] text-emerald-600 font-extrabold">{formatCurrency(est.totalPaid)}</div>
-                                            <div className="text-[8.5px] text-slate-400 font-bold uppercase">{est.countPaid} PG</div>
-                                          </div>
-                                          <div className="text-right">
-                                            <div className="text-[11.5px] text-orange-600 font-extrabold">{formatCurrency(est.totalInProcess)}</div>
-                                            <div className="text-[8.5px] text-slate-400 font-bold uppercase">{est.countInProcess} AND</div>
-                                          </div>
-                                          <div className="text-right">
-                                            <div className="text-[11.5px] text-blue-600 font-extrabold">{formatCurrency(est.totalToday)}</div>
-                                            <div className="text-[8.5px] text-slate-400 font-bold uppercase">{est.countToday} DIG</div>
-                                          </div>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
+                                        ))}
+                                      </div>
+                                    )
+                                  })()}
                                 </div>
                               </td>
                             </tr>
@@ -1359,18 +1374,16 @@ export function HRDashboard({
         </motion.div>
 
         {estagioRankingGroup && estagioRankingGroup.colaboracoes?.estagiarios && estagioRankingGroup.colaboracoes.estagiarios.length > 0 && (() => {
-          const estagiariosList = estagioRankingGroup.colaboracoes.estagiarios.filter(e => !e.isPJ)
+          const estagiariosList = estagioRankingGroup.colaboracoes.estagiarios
+            .filter(e => !e.isPJ && hasRankingActivity(e))
           
           const colaboradoresPJList = estagioRankingGroup.colaboracoes.estagiarios
-            .filter(e => {
-              if (!e.isPJ) return false
-              const hasApproved = (e.approvedTicketsCount || 0) > 0
-              const hasPaid = (e.totalPaid || 0) > 0 || (e.countPaid || 0) > 0
-              const hasInProcess = (e.totalInProcess || 0) > 0 || (e.countInProcess || 0) > 0
-              const hasToday = (e.totalToday || 0) > 0 || (e.countToday || 0) > 0
-              return hasApproved || hasPaid || hasInProcess || hasToday
-            })
+            .filter(e => e.isPJ && hasRankingActivity(e))
             .sort((a, b) => (b.totalPaid || 0) - (a.totalPaid || 0))
+
+          if (estagiariosList.length === 0 && (!isOnlyAdmin || colaboradoresPJList.length === 0)) {
+            return null
+          }
 
           return (
             <div className="lg:col-span-12 space-y-6 mt-6 animate-fade-in" id="estagio-pj-ranking-card-hr">

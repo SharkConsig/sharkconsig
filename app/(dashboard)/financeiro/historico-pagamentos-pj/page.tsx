@@ -37,7 +37,7 @@ import {
   DialogDescription,
   DialogFooter
 } from "@/components/ui/dialog"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import { toast } from "sonner"
 import { format } from "date-fns"
 import ExcelJS from "exceljs"
@@ -63,7 +63,7 @@ export interface HistoricoPJRecord {
 export default function HistoricoPagamentosPJPage() {
   const { user, perfil } = useAuth()
   const isCorretor = perfil?.role === "Corretor"
-  const isCorretorPJ = isCorretor && (perfil?.regime_contratacao === "PJ" || perfil?.tipo_contrato === "PJ")
+  const isCorretorPJ = !isPJActingAsEstagio(perfil || user?.user_metadata) && isCorretor && (perfil?.regime_contratacao === "PJ" || perfil?.tipo_contrato === "PJ")
   const isCorretorUser = isCorretor || isCorretorPJ
 
   const [records, setRecords] = useState<HistoricoPJRecord[]>([])

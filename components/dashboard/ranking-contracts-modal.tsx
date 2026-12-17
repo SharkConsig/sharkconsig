@@ -5,7 +5,7 @@ import { createPortal } from "react-dom"
 import { supabase } from "@/lib/supabase"
 import { X, Printer, Search, Loader2, FileText } from "lucide-react"
 import { format } from "date-fns"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import { useSidebar } from "@/context/sidebar-context"
 import { isSupervisorLikeUser, resolveProposalInterventionSplit } from "@/lib/intervencao-split"
 
@@ -501,8 +501,9 @@ export function RankingContractsModal({ isOpen, onClose, params }: RankingContra
           const func = (u?.funcao || u?.role || "").trim().toLowerCase()
           const regime = (u?.regime_contratacao || "").trim().toLowerCase()
           const isInternUser =
-            !(regime === "clt" || regime.includes("clt")) &&
-            (func === "estágio" || func === "estagio" || func === "processo seletivo" || regime === "estágio" || regime === "estagio")
+            isPJActingAsEstagio(u) ||
+            (!(regime === "clt" || regime.includes("clt")) &&
+            (func === "estágio" || func === "estagio" || func === "processo seletivo" || regime === "estágio" || regime === "estagio"))
           if (isInternUser) internFactorSum += part.factor
         })
         const supId = (params?.personId || "").trim()

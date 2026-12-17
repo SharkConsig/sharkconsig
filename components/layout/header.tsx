@@ -7,6 +7,7 @@ import Link from "next/link"
 import { useRouter, usePathname } from "next/navigation"
 import { useSidebar } from "@/context/sidebar-context"
 import { supabase } from "@/lib/supabase"
+import { isPJActingAsEstagio } from "@/lib/utils"
 
 interface HeaderProps {
   title?: string
@@ -32,14 +33,15 @@ export function Header({ title, children, hideQuickLinks = false }: HeaderProps)
   const effectiveCollapsed = isCollapsed && !isHovered
   const { perfil, user, isAdmin, isRecursosHumanos, isCorretor, isDeveloper, isSupervisor, isEstagio, isMonitoramento } = useAuth()
 
+  const isArthurEstagio = isPJActingAsEstagio(perfil || user?.user_metadata)
   const regimeUpper = (perfil?.regime_contratacao || user?.user_metadata?.regime_contratacao || '').toUpperCase().trim()
-  const isCorretorPJ = (perfil?.role === 'Corretor' || isCorretor) && regimeUpper === 'PJ' && !isAdmin
+  const isCorretorPJ = !isArthurEstagio && (perfil?.role === 'Corretor' || isCorretor) && regimeUpper === 'PJ' && !isAdmin
 
   // Permissões do Módulo de Materiais de Apoio
   const [isMaterialApoioOpen, setIsMaterialApoioOpen] = useState(false)
   const [isRelatosOpen, setIsRelatosOpen] = useState(false)
   const userRoleNorm = (perfil?.role || "").trim().toLowerCase()
-  const isCorretorPJBlocked = (userRoleNorm === 'corretor' || isCorretor) && regimeUpper.includes('PJ') && !isAdmin && !isDeveloper
+  const isCorretorPJBlocked = !isArthurEstagio && (userRoleNorm === 'corretor' || isCorretor) && regimeUpper.includes('PJ') && !isAdmin && !isDeveloper
   const isRecursosHumanosBlocked = (userRoleNorm === 'recursos humanos' || isRecursosHumanos) && !isAdmin && !isDeveloper
 
   const isAdm = isAdmin || userRoleNorm === 'administrador' || userRoleNorm === 'admin'
@@ -47,7 +49,7 @@ export function Header({ title, children, hideQuickLinks = false }: HeaderProps)
   const isSup = isSupervisor || userRoleNorm === 'supervisor' || userRoleNorm === 'supervisor/coordenador'
   const isOperacional = userRoleNorm === 'operacional'
   const isMonitoramentoUser = userRoleNorm === 'monitoramento' || isMonitoramento
-  const isEst = isEstagio || userRoleNorm === 'estágio' || userRoleNorm === 'estagio' || userRoleNorm === 'estagiário' || userRoleNorm === 'estagiario'
+  const isEst = isEstagio || isArthurEstagio || userRoleNorm === 'estágio' || userRoleNorm === 'estagio' || userRoleNorm === 'estagiário' || userRoleNorm === 'estagiario'
   const isCorretorCLT = (userRoleNorm === 'corretor' || isCorretor) && !isCorretorPJBlocked
 
   // Disponível em todas as áreas (incluindo Kanban) para perfis autorizados (inclui Monitoramento e Operacional)
@@ -59,7 +61,7 @@ export function Header({ title, children, hideQuickLinks = false }: HeaderProps)
 
   // Isenção da regra de bloqueio da barra fixa do topo durante a aula
   const userRole = (perfil?.role || "").trim()
-  const isPJCheck = regimeUpper.includes("PJ")
+  const isPJCheck = !isArthurEstagio && regimeUpper.includes("PJ")
   const isIsentoBloqueioGeral = Boolean(
     isDeveloper ||
     userRole === "Desenvolvedor" ||
@@ -154,12 +156,15 @@ export function Header({ title, children, hideQuickLinks = false }: HeaderProps)
               const msgRole = (msg.user_role || '').trim().toUpperCase()
               const chamadoEquipe = (msg.chamados?.equipe || '').trim().toUpperCase()
 
-              const isPJ = authorRegime === 'PJ' || 
+              const isArthurAuthor = isPJActingAsEstagio(authorProfile || msg.user_nome || msg.chamados?.usuario_abertura)
+              const isPJ = !isArthurAuthor && (
+                           authorRegime === 'PJ' || 
                            authorFuncao === 'PJ' || 
                            msgRole.includes('PJ') || 
                            chamadoEquipe.includes('PJ')
+              )
               
-              // Se for PJ, supervisor NÃO pode receber
+              // Se for PJ, supervisor NÃO pode receber (Arthur Viecili atua como Estágio e recebe apoio normalmente)
               return !isPJ
             })
           : allActive

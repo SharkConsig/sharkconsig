@@ -42,7 +42,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import { toast } from "react-hot-toast"
 import ExcelJS from "exceljs"
 import { saveAs } from "file-saver"
@@ -579,6 +579,7 @@ export default function ContasAReceberPage() {
           const pjNames = new Set<string>()
           if (Array.isArray(users)) {
             users.forEach((u: any) => {
+              if (isPJActingAsEstagio(u)) return
               const reg = (u.regime_contratacao || "").trim().toUpperCase()
               const func = (u.funcao || "").trim().toUpperCase()
               const role = (u.role || "").trim().toUpperCase()
@@ -1505,6 +1506,10 @@ export default function ContasAReceberPage() {
   }, [dbProdutosConfigs, bancosList])
 
   const isPJProposal = useCallback((proposal: Proposal) => {
+    // Arthur Viecili atua como Estágio e não deve entrar nas regras de pagamento PJ
+    const brokerCheckName = proposal.nome_corretor || proposal.corretor || ""
+    if (isPJActingAsEstagio(brokerCheckName)) return false
+
     // Check direct proposal fields
     const rawRegime = String((proposal as any).regime_contratacao || (proposal as any).corretor_regime || (proposal as any).origem || "").toUpperCase()
     if (rawRegime.includes("PJ")) return true

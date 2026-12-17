@@ -25,7 +25,7 @@ import Image from "next/image"
 import { supabase } from "@/lib/supabase"
 import { useAuth } from "@/context/auth-context"
 import { toast } from "sonner"
-import { withRetry, cn } from "@/lib/utils"
+import { withRetry, cn, isPJActingAsEstagio } from "@/lib/utils"
 import { TelefoneEmpresa, getLocalTelefonesEmpresa, fetchTelefonesEmpresa, EVENT_TELEFONES_UPDATED } from "@/lib/telefones-empresa"
 import { CoeficienteTabelaSelector, calculateValorProducao } from "@/components/chamados/coeficiente-tabela-selector"
 
@@ -164,6 +164,7 @@ export function NewTicketForm({
   const isFromKanban = getParam("from_kanban") === "true" || getParam("origem") === "KANBAN" || (isModal && !getParam("origem"))
 
   const isCorretorPJ = (() => {
+    if (isPJActingAsEstagio(perfil)) return false;
     const regime = ((perfil as any)?.regime_contratacao || (perfil as any)?.regime_trabalho || (perfil as any)?.regime || "").trim().toLowerCase();
     const role = (perfil?.role || "").trim().toLowerCase();
     const func = ((perfil as any)?.funcao || "").trim().toLowerCase();

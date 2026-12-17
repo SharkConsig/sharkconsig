@@ -17,7 +17,7 @@ import {
 } from "@/lib/perfil-profissional-data"
 import { PerfilCalculado } from "@/lib/perfil-profissional"
 import { Header } from "@/components/layout/header"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import {
   UserCheck,
   CheckCircle2,
@@ -851,10 +851,11 @@ export default function PerfilProfissionalPage() {
               // Usuários não-administradores/desenvolvedores não podem ver a si mesmos como liderado
               if (!isAdmOuDev && p.id === user?.id) return false
 
-              const isColabCorretorCLT = (pRole === "corretor" || pRole.includes("corretor")) && pRegime === "CLT"
-              const isColabCorretorPJ = (pRole === "corretor" || pRole.includes("corretor")) && (pRegime === "PJ" || (!pRegime && pRole.includes("pj")))
+              const isColabArthurEstagio = isPJActingAsEstagio(p)
+              const isColabCorretorCLT = !isColabArthurEstagio && (pRole === "corretor" || pRole.includes("corretor")) && pRegime === "CLT"
+              const isColabCorretorPJ = !isColabArthurEstagio && (pRole === "corretor" || pRole.includes("corretor")) && (pRegime === "PJ" || (!pRegime && pRole.includes("pj")))
               const isColabMonitoramento = pRole === "monitoramento" || pRole.includes("monitor")
-              const isColabEstagio = pRole === "estágio" || pRole === "estagio" || pRole.includes("estag")
+              const isColabEstagio = isColabArthurEstagio || pRole === "estágio" || pRole === "estagio" || pRole.includes("estag")
               const isColabProcessoSeletivo = pRole === "processo seletivo" || pRole.includes("seletivo")
               const isColabSupervisor = pRole === "supervisor"
               const isColabOperacional = pRole === "operacional"

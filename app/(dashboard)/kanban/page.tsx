@@ -56,7 +56,7 @@ import { useAuth } from "@/context/auth-context"
 import { toast } from "sonner"
 import { format, formatDistanceToNow } from "date-fns"
 import { ptBR } from "date-fns/locale"
-import { cn, formatShortName } from "@/lib/utils"
+import { cn, formatShortName, isPJActingAsEstagio } from "@/lib/utils"
 import { ClientDetailsModal, type LeadContactInfo } from "@/components/clients/client-details-modal"
 import { 
   fetchProximasAcoes, 
@@ -1928,6 +1928,7 @@ export default function KanbanPage() {
 
   // Corretor PJ não tem acesso ao Kanban (Desenvolvedor continua normal; Thiago Mello Couto liberado exclusivamente)
   const isCorretorPJ = Boolean(
+    !isPJActingAsEstagio(perfil) &&
     !isDevUser &&
     !isAdminUser &&
     (userRole === "Corretor" || perfil?.role === "Corretor") &&
@@ -2037,10 +2038,10 @@ export default function KanbanPage() {
       )
 
       if (matched) {
-        // Remove dessa lista os Corretores PJ (permitindo apenas Thiago Mello Couto para quem possui autorização de visualização)
+        // Remove dessa lista os Corretores PJ (permitindo apenas Thiago Mello Couto para quem possui autorização de visualização e Arthur Viecili que atua como Estágio)
         const roleStr = String(matched.role || matched.funcao || "").trim().toUpperCase()
         const regimeStr = String(matched.regime_contratacao || "").trim().toUpperCase()
-        const isCorretorPJ = roleStr.includes("CORRETOR") && regimeStr === "PJ"
+        const isCorretorPJ = !isPJActingAsEstagio(matched) && roleStr.includes("CORRETOR") && regimeStr === "PJ"
         const isMatchedThiago = String(matched.nome || "").toLowerCase().includes("thiago mello") || String(matched.nome || "").toLowerCase().includes("thiago couto")
         if (isCorretorPJ && (!isMatchedThiago || !canViewThiagoTickets)) return
 
@@ -2050,7 +2051,7 @@ export default function KanbanPage() {
         const metaRole = String((meta as any).operador_role || (meta as any).user_role || "").trim().toUpperCase()
         const metaRegime = String((meta as any).regime_contratacao || "").trim().toUpperCase()
         const metaEquipe = String(t.equipe || (meta as any).equipe || "").trim().toUpperCase()
-        const isCorretorPJ = (metaRole.includes("CORRETOR") || metaEquipe.includes("PJ")) && (metaRegime === "PJ" || metaEquipe.includes("PJ"))
+        const isCorretorPJ = !isPJActingAsEstagio(rawNome) && (metaRole.includes("CORRETOR") || metaEquipe.includes("PJ")) && (metaRegime === "PJ" || metaEquipe.includes("PJ"))
         const isRawThiago = rawNome.toLowerCase().includes("thiago mello") || rawNome.toLowerCase().includes("thiago couto")
         if (isCorretorPJ && (!isRawThiago || !canViewThiagoTickets)) return
 

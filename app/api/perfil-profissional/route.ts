@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase"
 import { NextResponse } from "next/server"
 import { calcularPerfil, calcularCheckpointLideranca } from "@/lib/perfil-profissional"
 import { QUESTOES_ESTAGIO, QUESTOES_TESTE, getQuestoesTeste } from "@/lib/perfil-profissional-data"
+import { isPJActingAsEstagio } from "@/lib/utils"
 
 export const dynamic = "force-dynamic"
 
@@ -36,11 +37,12 @@ export async function GET(request: Request) {
         page++
       }
 
-      const userMetaMap = new Map<string, { role: string; tipoTeste: string | null }>()
+      const userMetaMap = new Map<string, { role: string; tipoTeste: string | null; nome: string }>()
       users.forEach(u => {
         const role = u.user_metadata?.funcao || u.user_metadata?.role || ""
         const tipoTeste = u.user_metadata?.tipo_teste_atribuido || null
-        userMetaMap.set(u.id, { role, tipoTeste })
+        const nome = u.user_metadata?.nome_completo || u.user_metadata?.nome || u.email || ""
+        userMetaMap.set(u.id, { role, tipoTeste, nome })
       })
 
       const perfilMap = new Map<string, any>()
@@ -48,10 +50,13 @@ export async function GET(request: Request) {
         const userMeta = userMetaMap.get(row.user_id)
         const role = userMeta?.role || ""
         const tipoTeste = userMeta?.tipoTeste || null
+        const isArthurEst = isPJActingAsEstagio(userMeta?.nome || row.usuario_nome)
         const questoes = tipoTeste === "QUESTOES_ESTAGIO" 
           ? QUESTOES_ESTAGIO 
           : tipoTeste === "QUESTOES_TESTE" 
           ? QUESTOES_TESTE 
+          : isArthurEst
+          ? QUESTOES_ESTAGIO
           : getQuestoesTeste(role)
         const calculado = calcularPerfil(row.respostas || {}, row.usuario_nome, questoes)
         perfilMap.set(row.user_id, {
@@ -134,11 +139,14 @@ export async function GET(request: Request) {
 
       const { data: userData } = await supabaseAdmin.auth.admin.getUserById(userId)
       const userRole = userData?.user?.user_metadata?.funcao || userData?.user?.user_metadata?.role || ""
+      const userName = userData?.user?.user_metadata?.nome_completo || userData?.user?.user_metadata?.nome || userData?.user?.email || dbRow.usuario_nome || ""
       const tipoTesteAtribuido = userData?.user?.user_metadata?.tipo_teste_atribuido || null
       const questoes = tipoTesteAtribuido === "QUESTOES_ESTAGIO"
         ? QUESTOES_ESTAGIO
         : tipoTesteAtribuido === "QUESTOES_TESTE"
         ? QUESTOES_TESTE
+        : isPJActingAsEstagio(userName)
+        ? QUESTOES_ESTAGIO
         : getQuestoesTeste(userRole)
       const calculado = calcularPerfil(dbRow.respostas || {}, dbRow.usuario_nome, questoes)
 
@@ -187,11 +195,14 @@ export async function POST(request: Request) {
 
       const role = body.role || userData.user.user_metadata?.funcao || userData.user.user_metadata?.role || ""
       const nome = nomeUsuario || userData.user.user_metadata?.nome || userData.user.email?.split("@")[0] || "Colaborador"
+      const fullNome = userData.user.user_metadata?.nome_completo || nome || userData.user.email || ""
       const tipoAtribuido = userData.user.user_metadata?.tipo_teste_atribuido || body.tipoTeste || null
       const questoes = tipoAtribuido === "QUESTOES_ESTAGIO"
         ? QUESTOES_ESTAGIO
         : tipoAtribuido === "QUESTOES_TESTE"
         ? QUESTOES_TESTE
+        : isPJActingAsEstagio(fullNome)
+        ? QUESTOES_ESTAGIO
         : getQuestoesTeste(role)
       const perfilCalculado = calcularPerfil(respostas, nome, questoes)
 

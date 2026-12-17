@@ -51,7 +51,7 @@ import { useAuth } from "@/context/auth-context"
 import { toast } from "sonner"
 import { format } from "date-fns"
 import { ptBR } from "date-fns/locale"
-import { cn, withRetry } from "@/lib/utils"
+import { cn, withRetry, isPJActingAsEstagio } from "@/lib/utils"
 import { 
   TelefoneEmpresa, 
   getLocalTelefonesEmpresa, 
@@ -1615,7 +1615,7 @@ export default function SettingsPage() {
                                 const statusRaw = (u.status || "ATIVO").trim().toUpperCase();
                                 if (statusRaw !== "ATIVO") return false;
 
-                                const userRegRaw = (u.regime_contratacao || "").trim().toLowerCase();
+                                const userRegRaw = isPJActingAsEstagio(u) ? "estágio" : (u.regime_contratacao || "").trim().toLowerCase();
                                 const isSearchMatch = u.nome.toLowerCase().includes(searchHorariosQuery.toLowerCase());
                                 if (!isSearchMatch) return false;
 
@@ -1640,7 +1640,7 @@ export default function SettingsPage() {
                                   </TableRow>
 
                                   {usersInRegime.map(u => {
-                                    const customConfigObj = accessHoursConfig[u.id] || getStandardDefaultHours(u.regime_contratacao)
+                                    const customConfigObj = accessHoursConfig[u.id] || getStandardDefaultHours(isPJActingAsEstagio(u) ? "Estágio" : u.regime_contratacao)
                                     const days = ["seg", "ter", "qua", "qui", "sex", "sab"] as const
 
                                     return (

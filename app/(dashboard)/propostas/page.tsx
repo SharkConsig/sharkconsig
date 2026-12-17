@@ -32,7 +32,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { Badge } from "@/components/ui/badge"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import { ProposalDetailsAccordion } from "@/components/propostas/proposal-details-accordion"
 import { StatusPropostaModal } from "@/components/propostas/status-proposta-modal"
 import { TransferirPropostaModal } from "@/components/propostas/transferir-proposta-modal"
@@ -304,7 +304,7 @@ export default function ProposalsPage() {
               .filter((u: any) => {
                 const funcao = (u.funcao || '').toLowerCase()
                 const status = (u.status || '').toUpperCase()
-                return (funcao === 'estágio' || funcao === 'estagio') && status === 'ATIVO'
+                return (funcao === 'estágio' || funcao === 'estagio' || isPJActingAsEstagio(u)) && status === 'ATIVO'
               })
               .map((u: any) => ({ id: u.id, nome: u.nome }))
               .sort((a: any, b: any) => a.nome.localeCompare(b.nome))
@@ -388,8 +388,9 @@ export default function ProposalsPage() {
           const func = (u.funcao || u.role || "").trim().toLowerCase()
           const regime = (u.regime_contratacao || "").trim().toLowerCase()
           const isIntern =
-            !(regime === "clt" || regime.includes("clt")) &&
-            (func === "estágio" || func === "estagio" || func === "processo seletivo" || regime === "estágio" || regime === "estagio")
+            isPJActingAsEstagio(u) ||
+            (!(regime === "clt" || regime.includes("clt")) &&
+            (func === "estágio" || func === "estagio" || func === "processo seletivo" || regime === "estágio" || regime === "estagio"))
           if (isIntern) {
             estagiarioSet.add(u.nome)
           } else {

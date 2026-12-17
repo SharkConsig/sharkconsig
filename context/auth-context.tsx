@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react"
 import { supabase } from "@/lib/supabase"
 import { User } from "@supabase/supabase-js"
 import { Lock } from "lucide-react"
+import { isPJActingAsEstagio } from "@/lib/utils"
 
 export type UserRole = 'Desenvolvedor' | 'Administrador' | 'Operacional' | 'Supervisor' | 'Corretor' | 'Estágio' | 'Processo Seletivo' | 'PROCESSO SELETIVO' | 'Recursos Humanos' | 'Monitoramento' | 'MONITORAMENTO'
 
@@ -93,6 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isPerfilHydrated, setIsPerfilHydrated] = useState(false)
   const loadedPerfilUserIdRef = useRef<string | null>(null)
   const refreshInFlightRef = useRef<Promise<void> | null>(null)
+  const scheduledCampaignTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Block overlay state
   const [isBlocked, setIsBlocked] = useState(false)
@@ -132,6 +134,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 rh_mensagem_destaque: freshUser.rh_mensagem_destaque || ""
               })
               setIsPerfilHydrated(true)
+              if (scheduledCampaignTimerRef.current) {
+                clearTimeout(scheduledCampaignTimerRef.current)
+                scheduledCampaignTimerRef.current = null
+              }
+              if (freshUser.foto_campanha_agendada_at) {
+                const schedMs = new Date(freshUser.foto_campanha_agendada_at).getTime()
+                const delayMs = schedMs - Date.now() + 600
+                if (!Number.isNaN(schedMs) && delayMs > 0 && delayMs <= 2_147_483_647) {
+                  scheduledCampaignTimerRef.current = setTimeout(() => {
+                    refreshPerfil(currentUser)
+                  }, delayMs)
+                }
+              }
               return
             }
           } catch (apiErr) {
@@ -217,6 +232,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             supabase.auth.refreshSession().catch(console.error)
           }
         } else {
+          if (scheduledCampaignTimerRef.current) {
+            clearTimeout(scheduledCampaignTimerRef.current)
+            scheduledCampaignTimerRef.current = null
+          }
           loadedPerfilUserIdRef.current = null
           setIsPerfilHydrated(false)
           setPerfil(null)
@@ -228,7 +247,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     })
 
-    return () => subscription.unsubscribe()
+    return () => {
+      if (scheduledCampaignTimerRef.current) {
+        clearTimeout(scheduledCampaignTimerRef.current)
+        scheduledCampaignTimerRef.current = null
+      }
+      subscription.unsubscribe()
+    }
   }, [])
 
   const adminEmails = ['souendrionovo@gmail.com', 'acertofacilpromotoradecredito@gmail.com']
@@ -238,7 +263,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isMonitoramento = perfil?.role === 'Monitoramento' || perfil?.role === 'MONITORAMENTO'
   const isOperational = isAdmin || perfil?.role === 'Operacional' || perfil?.role === 'Administrativo' || isMonitoramento
   const isCorretor = perfil?.role === 'Corretor' || perfil?.role === 'Estágio' || perfil?.role === 'Processo Seletivo' || perfil?.role === 'PROCESSO SELETIVO' || (!isAdmin && !!user && !perfil?.role)
-  const isEstagio = perfil?.role === 'Estágio'
+  const isArthurEstagio = isPJActingAsEstagio(perfil || user?.user_metadata)
+  const isEstagio = perfil?.role === 'Estágio' || isArthurEstagio
   const isRecursosHumanos = perfil?.role === 'Recursos Humanos'
   const canAccessAdminAreas = isAdmin || isDeveloper
 
@@ -305,7 +331,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const dayName = days_map[spTime.getDay()]
 
           const regime = perfil?.regime_contratacao || user?.user_metadata?.regime_contratacao || ""
-          const userConfig = customConfig[user.id] || getStandardDefaultHours(regime)
+          const effectiveRegime = isPJActingAsEstagio(perfil || user?.user_metadata) ? "Estágio" : regime
+          const userConfig = customConfig[user.id] || getStandardDefaultHours(effectiveRegime)
           const dayConfig = userConfig ? userConfig[dayName] : null
 
           const todayStr = spTime.toLocaleDateString("pt-BR", { weekday: "long" })

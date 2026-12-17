@@ -24,7 +24,7 @@ import {
   UserCheck,
   PhoneCall
 } from "lucide-react"
-import { cn, withRetry } from "@/lib/utils"
+import { cn, withRetry, isPJActingAsEstagio } from "@/lib/utils"
 import { TicketAtendimento } from "@/components/tickets/ticket-atendimento"
 import { loadTabelasConfigCache, resolvePercentualProducaoSync } from "@/components/chamados/coeficiente-tabela-selector"
 import { ClientDetailsModal } from "@/components/clients/client-details-modal"
@@ -1424,11 +1424,12 @@ export default function TicketsPage() {
   }, [tickets])
 
   const isCorretorPJ = useMemo(() => {
+    if (isPJActingAsEstagio(perfil)) return false
     const roleLower = (perfil?.role || '').toLowerCase()
     const regime = ((perfil as any)?.regime_contratacao || (perfil as any)?.regime_trabalho || (perfil as any)?.regime || "").trim().toLowerCase()
     const func = ((perfil as any)?.funcao || "").trim().toLowerCase()
     return regime === 'pj' || func === 'pj' || roleLower === 'pj' || roleLower.includes('corretor pj') || func.includes('corretor pj') || roleLower.includes('pj') || func.includes('pj')
-  }, [perfil?.role, perfil?.regime_contratacao, (perfil as any)?.regime_trabalho, (perfil as any)?.regime, (perfil as any)?.funcao])
+  }, [perfil, perfil?.role, perfil?.regime_contratacao, (perfil as any)?.regime_trabalho, (perfil as any)?.regime, (perfil as any)?.funcao])
 
   const extractTelefoneEmpresa = useCallback((ticket: Ticket): string => {
     let raw = ticket.telefone_empresa || ""
@@ -1468,11 +1469,11 @@ export default function TicketsPage() {
   // Base tickets filtered by search and advanced filters
   const isGestaoOrSupervisor = useMemo(() => {
     const roleLower = (perfil?.role || '').toLowerCase()
-    const isPJ = (perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || roleLower === 'pj'
+    const isPJ = !isPJActingAsEstagio(perfil) && ((perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || roleLower === 'pj')
     if (isPJ) return false
 
     return (isSupervisor || isAdmin || isOperational || isDeveloper || ['supervisor', 'administrador', 'administrativo', 'operacional', 'desenvolvedor'].includes(roleLower)) && !isUserEstagio && roleLower !== 'corretor'
-  }, [perfil?.role, perfil?.regime_contratacao, perfil?.funcao, isSupervisor, isAdmin, isOperational, isDeveloper, isUserEstagio])
+  }, [perfil, perfil?.role, perfil?.regime_contratacao, perfil?.funcao, isSupervisor, isAdmin, isOperational, isDeveloper, isUserEstagio])
 
   const isUserAdmin = useMemo(() => {
     const roleLower = (perfil?.role || '').toLowerCase()
@@ -1490,7 +1491,7 @@ export default function TicketsPage() {
     if (!slaActive || !ticket.escalonamento_status || ticket.escalonamento_status === 'nenhum') return false
 
     const roleLower = (perfil?.role || '').toLowerCase()
-    const isPJ = (perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || roleLower === 'pj'
+    const isPJ = !isPJActingAsEstagio(perfil) && ((perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || roleLower === 'pj')
     if (isPJ) return false
 
     if (!isUserAdmin && !isUserSupervisor) {
@@ -1498,13 +1499,13 @@ export default function TicketsPage() {
     }
 
     return ['supervisao', 'supervisao_administrador', 'supervisao_gestao', 'administrador'].includes(ticket.escalonamento_status)
-  }, [slaActive, perfil?.role, perfil?.regime_contratacao, perfil?.funcao, isUserAdmin, isUserSupervisor])
+  }, [slaActive, perfil, perfil?.role, perfil?.regime_contratacao, perfil?.funcao, isUserAdmin, isUserSupervisor])
 
   const isTicketSLAHistory = useCallback((ticket: Ticket) => {
     if (!slaActive) return false
 
     const roleLower = (perfil?.role || '').toLowerCase()
-    const isPJ = (perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || roleLower === 'pj'
+    const isPJ = !isPJActingAsEstagio(perfil) && ((perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || roleLower === 'pj')
     if (isPJ) return false
 
     if (!isUserAdmin && !isUserSupervisor) {

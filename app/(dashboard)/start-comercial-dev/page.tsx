@@ -46,7 +46,7 @@ import {
   Mic,
   Video
 } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 
 export default function StartComercialDevPage() {
   const { perfil, user, isLoading, isAdmin, isDeveloper, isCorretor, isRecursosHumanos } = useAuth()
@@ -381,7 +381,7 @@ export default function StartComercialDevPage() {
   }
 
   const regimeUpper = (perfil?.regime_contratacao || user?.user_metadata?.regime_contratacao || '').toUpperCase().trim()
-  const isCorretorPJ = (perfil?.role === 'Corretor' || isCorretor) && regimeUpper === 'PJ'
+  const isCorretorPJ = !isPJActingAsEstagio(perfil || user?.user_metadata) && (perfil?.role === 'Corretor' || isCorretor) && regimeUpper === 'PJ'
 
   // Acesso liberado para todos os usuários do sistema (Administrador, Supervisor, Operacional, Corretor, Corretor PJ, Monitoramento, Estágio, Desenvolvedor, RH)
   const isAuthorized = true

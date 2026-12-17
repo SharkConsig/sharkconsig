@@ -1,12 +1,17 @@
 import { createAdminClient } from '@/lib/supabase'
 import { NextResponse } from 'next/server'
-import { replicateCampaignPhotoToUsers } from '@/lib/replicate-campaign-photo'
+import {
+  replicateCampaignPhotoToUsers,
+  scheduleCampaignPhotoForUsers,
+  clearScheduledCampaignPhotoForUser,
+  promoteDueCampaignPhotos,
+} from '@/lib/replicate-campaign-photo'
 
 export const dynamic = 'force-dynamic'
 
 const USUARIOS_CACHE_TTL_MS = 45_000
 const PERFIS_SELECT_COLUMNS =
-  'id, email, nome, username, funcao, regime_contratacao, equipe, supervisor_id, supervisor_nome, avatar_url, foto_campanha_url, foto_proposta_url, status, padrinho_id, padrinho_nome, rh_mensagem_destaque, rh_mensagem_updated_at, created_at'
+  'id, email, nome, username, funcao, regime_contratacao, equipe, supervisor_id, supervisor_nome, avatar_url, foto_campanha_url, foto_proposta_url, status, padrinho_id, padrinho_nome, rh_mensagem_destaque, rh_mensagem_updated_at, preferencias, created_at'
 
 type UsuariosCacheState = {
   data: any[] | null
@@ -53,6 +58,12 @@ export async function GET(request: Request) {
           .eq('id', id)
           .maybeSingle()
         perfilRow = data
+        if (perfilRow) {
+          const promotedSingle = await promoteDueCampaignPhotos(supabaseAdmin, [perfilRow])
+          if (promotedSingle) {
+            invalidateUsuariosCache()
+          }
+        }
       } catch (_) {}
 
       // 2. Busca Auth apenas se não encontrou na tabela public.perfis
@@ -117,6 +128,8 @@ export async function GET(request: Request) {
         supervisor_nome: supervisorNome || 'Nenhum',
         avatar_url: perfilRow?.avatar_url || metadata.avatar_url || `https://picsum.photos/seed/${perfilRow?.username || metadata.username || id}/200/200`,
         foto_campanha_url: perfilRow?.foto_campanha_url || metadata.foto_campanha_url || '',
+        foto_campanha_agendada_url: perfilRow?.preferencias?.foto_campanha_agendada?.url || '',
+        foto_campanha_agendada_at: perfilRow?.preferencias?.foto_campanha_agendada?.scheduled_at || '',
         foto_proposta_url: perfilRow?.foto_proposta_url || metadata.foto_proposta_url || '',
         status: (perfilRow?.status || metadata.status || 'ATIVO').toUpperCase(),
         padrinho_id: perfilRow?.padrinho_id || metadata.padrinho_id || '',
@@ -128,11 +141,17 @@ export async function GET(request: Request) {
     const cache = getUsuariosCache()
     const now = Date.now()
 
-    if (!forceRefresh && cache.data && now < cache.expiresAt) {
+    const hasDueScheduledCampaign = Array.isArray(cache.data) && cache.data.some((u) => {
+      if (!u?.foto_campanha_agendada_at) return false
+      const ts = new Date(u.foto_campanha_agendada_at).getTime()
+      return !Number.isNaN(ts) && ts <= now
+    })
+
+    if (!forceRefresh && !hasDueScheduledCampaign && cache.data && now < cache.expiresAt) {
       return NextResponse.json(cache.data)
     }
 
-    if (!forceRefresh && cache.inFlight) {
+    if (!forceRefresh && !hasDueScheduledCampaign && cache.inFlight) {
       const sharedResult = await cache.inFlight
       return NextResponse.json(sharedResult)
     }
@@ -146,6 +165,7 @@ export async function GET(request: Request) {
           .order('nome', { ascending: true })
 
         if (!perfisError && perfisData && perfisData.length > 0) {
+          await promoteDueCampaignPhotos(supabaseAdmin, perfisData)
           const nameMap = new Map<string, string>()
           perfisData.forEach(p => {
             nameMap.set(p.id, p.nome || 'Sem Nome')
@@ -176,6 +196,8 @@ export async function GET(request: Request) {
               supervisor_nome: supervisorNome || 'Nenhum',
               avatar_url: p.avatar_url || `https://picsum.photos/seed/${p.username || p.id}/200/200`,
               foto_campanha_url: p.foto_campanha_url || '',
+              foto_campanha_agendada_url: p.preferencias?.foto_campanha_agendada?.url || '',
+              foto_campanha_agendada_at: p.preferencias?.foto_campanha_agendada?.scheduled_at || '',
               foto_proposta_url: p.foto_proposta_url || '',
               status: (p.status || 'ATIVO').toUpperCase(),
               padrinho_id: p.padrinho_id || '',
@@ -316,7 +338,30 @@ export async function PUT(request: Request) {
   try {
     const supabaseAdmin = createAdminClient();
     const body = await request.json()
-    const { id, email, password, nome_completo, username, funcao, regime_contratacao, avatar_url, foto_campanha_url, foto_proposta_url, supervisor_id, supervisor_nome, status, padrinho_id, padrinho_nome, aplicar_campanha_todos, campanha_funcoes_alvo, campanha_regimes_alvo, campanha_incluir_dev_pj } = body
+    const {
+      id,
+      email,
+      password,
+      nome_completo,
+      username,
+      funcao,
+      regime_contratacao,
+      avatar_url,
+      foto_campanha_url,
+      foto_campanha_agendada_url,
+      foto_campanha_agendada_at,
+      cancelar_agendamento_campanha,
+      foto_proposta_url,
+      supervisor_id,
+      supervisor_nome,
+      status,
+      padrinho_id,
+      padrinho_nome,
+      aplicar_campanha_todos,
+      campanha_funcoes_alvo,
+      campanha_regimes_alvo,
+      campanha_incluir_dev_pj,
+    } = body
 
     if (!id) {
       return NextResponse.json({ error: 'ID do usuário é obrigatório' }, { status: 400 })
@@ -394,22 +439,59 @@ export async function PUT(request: Request) {
       }
     } catch (_) {}
 
+    const parsedScheduledAtMs = foto_campanha_agendada_at ? new Date(foto_campanha_agendada_at).getTime() : NaN
+    const safeScheduledUrl =
+      typeof foto_campanha_agendada_url === 'string' && !foto_campanha_agendada_url.startsWith('data:image')
+        ? foto_campanha_agendada_url.trim()
+        : ''
+    const isFutureCampaignSchedule = Boolean(
+      safeScheduledUrl &&
+      !Number.isNaN(parsedScheduledAtMs) &&
+      parsedScheduledAtMs > Date.now()
+    )
+
     let campaignReplicatedCount = 0
-    if (aplicar_campanha_todos === true && typeof metadata.foto_campanha_url === 'string' && metadata.foto_campanha_url.trim() !== '') {
-      campaignReplicatedCount = await replicateCampaignPhotoToUsers(
-        supabaseAdmin,
-        metadata.foto_campanha_url,
-        {
-          funcoesAlvo: Array.isArray(campanha_funcoes_alvo) ? campanha_funcoes_alvo : undefined,
-          regimesAlvo: Array.isArray(campanha_regimes_alvo) ? campanha_regimes_alvo : undefined,
-          incluirDesenvolvedorPj: campanha_incluir_dev_pj === true,
-          excludeUserId: id,
-        }
-      )
+    let campaignScheduledCount = 0
+    let campaignScheduledAt = ''
+
+    if (isFutureCampaignSchedule) {
+      const isoScheduled = new Date(parsedScheduledAtMs).toISOString()
+      const schedResult = await scheduleCampaignPhotoForUsers(supabaseAdmin, {
+        fotoCampanhaUrl: safeScheduledUrl,
+        scheduledAtIso: isoScheduled,
+        targetUserId: id,
+        applyToOthers: aplicar_campanha_todos === true,
+        funcoesAlvo: Array.isArray(campanha_funcoes_alvo) ? campanha_funcoes_alvo : undefined,
+        regimesAlvo: Array.isArray(campanha_regimes_alvo) ? campanha_regimes_alvo : undefined,
+        incluirDesenvolvedorPj: campanha_incluir_dev_pj === true,
+      })
+      campaignScheduledCount = schedResult.otherUsersScheduled
+      campaignScheduledAt = isoScheduled
+    } else {
+      if (cancelar_agendamento_campanha === true || foto_campanha_url !== undefined) {
+        await clearScheduledCampaignPhotoForUser(supabaseAdmin, id)
+      }
+      if (aplicar_campanha_todos === true && typeof metadata.foto_campanha_url === 'string' && metadata.foto_campanha_url.trim() !== '') {
+        campaignReplicatedCount = await replicateCampaignPhotoToUsers(
+          supabaseAdmin,
+          metadata.foto_campanha_url,
+          {
+            funcoesAlvo: Array.isArray(campanha_funcoes_alvo) ? campanha_funcoes_alvo : undefined,
+            regimesAlvo: Array.isArray(campanha_regimes_alvo) ? campanha_regimes_alvo : undefined,
+            incluirDesenvolvedorPj: campanha_incluir_dev_pj === true,
+            excludeUserId: id,
+          }
+        )
+      }
     }
 
     invalidateUsuariosCache()
-    return NextResponse.json({ success: true, campaignReplicatedCount })
+    return NextResponse.json({
+      success: true,
+      campaignReplicatedCount,
+      campaignScheduledCount,
+      campaignScheduledAt: campaignScheduledAt || undefined,
+    })
   } catch (error: unknown) {
     console.error('Erro ao atualizar usuário:', error)
     let message = error instanceof Error ? error.message : 'Erro interno';

@@ -4,7 +4,7 @@ import { useState } from "react"
 import Link from "next/link"
 import Image from "next/image"
 import { usePathname, useSearchParams } from "next/navigation"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import { 
   FileUp, 
   PlusCircle, 
@@ -326,9 +326,10 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const effectiveCollapsed = isCollapsed && !isHovered
 
   // Isenção do bloqueio durante aula em andamento
+  const isArthurEstagio = isPJActingAsEstagio(perfil || user?.user_metadata)
   const userRole = (perfil?.role || "").trim()
   const regimeUpperCheck = (perfil?.regime_contratacao || user?.user_metadata?.regime_contratacao || "").toUpperCase().trim()
-  const isPJCheck = regimeUpperCheck.includes("PJ")
+  const isPJCheck = !isArthurEstagio && regimeUpperCheck.includes("PJ")
   const isIsentoBloqueioGeral = Boolean(
     isDeveloper ||
     userRole === "Desenvolvedor" ||
@@ -351,7 +352,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
 
   const regimeUpper = (perfil?.regime_contratacao || user?.user_metadata?.regime_contratacao || '').toUpperCase().trim()
   const isDevUser = Boolean(isDeveloper || perfil?.role === 'Desenvolvedor')
-  const isCorretorPJ = !isDevUser && !isAdmin && perfil?.role === 'Corretor' && regimeUpper === 'PJ'
+  const isCorretorPJ = !isArthurEstagio && !isDevUser && !isAdmin && perfil?.role === 'Corretor' && regimeUpper === 'PJ'
 
   const processedMenuItems = allMenuItems.map(section => {
     let items = section.items;
@@ -637,21 +638,10 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
 
         {!effectiveCollapsed && (
           <div className="px-4 pb-4 pt-1 mt-auto shrink-0">
-            <div className="relative flex flex-col items-center">
-              <img
-                src="/images/christmas-sidebar-reindeer.jpg"
-                alt="Mascote natalino SharkConsig"
-                referrerPolicy="no-referrer"
-                className="w-28 h-28 object-contain mix-blend-multiply -mb-3 relative z-10 pointer-events-none select-none"
-              />
-              <div className="w-full bg-gradient-to-b from-emerald-50/75 to-slate-50 border border-emerald-100/80 rounded-xl px-4 py-3 text-center">
-                <p className="text-[10px] font-extrabold text-emerald-700 tracking-wider uppercase">
-                  Boas Festas
-                </p>
-                <p className="text-[11px] font-bold text-slate-600 mt-0.5">
-                  SharkConsig • v2.4.0-pro
-                </p>
-              </div>
+            <div className="w-full bg-slate-50 border border-slate-200/80 rounded-xl px-4 py-2.5 text-center">
+              <p className="text-[11px] font-bold text-slate-600">
+                SharkConsig • v2.4.0-pro
+              </p>
             </div>
           </div>
         )}

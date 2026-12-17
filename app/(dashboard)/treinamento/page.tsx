@@ -5,7 +5,7 @@ import { Header } from "@/components/layout/header"
 import { useAuth } from "@/context/auth-context"
 import { useSidebar } from "@/context/sidebar-context"
 import { supabase } from "@/lib/supabase"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import {
   GraduationCap,
   BookOpen,
@@ -1693,8 +1693,9 @@ export default function TreinamentoPage() {
 
   // Isenção da 'Regra de Liberação Diária (Trava de 1 Aula por Dia Útil)'
   // Isentos: Administrador, Supervisor, Operacional, Recursos Humanos, Desenvolvedor e regime PJ
+  const isArthurEstagio = isPJActingAsEstagio(perfil || user?.user_metadata)
   const regimeUsuario = (perfil?.regime_contratacao || user?.user_metadata?.regime_contratacao || "").toUpperCase().trim()
-  const isPJ = regimeUsuario.includes("PJ")
+  const isPJ = !isArthurEstagio && regimeUsuario.includes("PJ")
   const isIsentoLimiteDiario = Boolean(
     isDevUser || 
     isAdminUser || 
@@ -1735,7 +1736,7 @@ export default function TreinamentoPage() {
   // Regra de desfoque anti-cola no 'Escreva com suas palavras':
   // Aplicada somente para: Estágio (Estagiário), Corretor do regime CLT, Processo Seletivo
   const roleLower = userRole.toLowerCase()
-  const isEstagioUser = !isDevUser && !isAdminUser && !isSupervisorUser && !isOperacionalUser && !isRHUser && (roleLower.includes("estágio") || roleLower.includes("estagio") || roleLower.includes("estagiário") || roleLower.includes("estagiario"))
+  const isEstagioUser = !isDevUser && !isAdminUser && !isSupervisorUser && !isOperacionalUser && !isRHUser && (isArthurEstagio || roleLower.includes("estágio") || roleLower.includes("estagio") || roleLower.includes("estagiário") || roleLower.includes("estagiario"))
   const isProcessoSeletivoUser = roleLower.includes("processo seletivo")
   const isCorretorCLT = !isDevUser && !isAdminUser && !isSupervisorUser && !isOperacionalUser && !isRHUser && (roleLower.includes("corretor") || roleLower === "") && !isPJ
   const aplicaDesfoqueConteudo = Boolean(isEstagioUser || isProcessoSeletivoUser || isCorretorCLT)
@@ -2415,13 +2416,13 @@ export default function TreinamentoPage() {
     const regime = (aluno.regime_contratacao || "").toUpperCase().trim()
     const roleNorm = (aluno.funcao || "").trim()
     const isCorretor = roleNorm === "Corretor"
-    const isPJ = regime.includes("PJ")
+    const isPJ = !isPJActingAsEstagio(aluno) && regime.includes("PJ")
 
     // Requisito 3: Administrador e Desenvolvedor podem ver Corretor PJ.
     if (podeVerCorretorPJ) {
       // Dev e Admin visualizam todos
     } else {
-      // Supervisor, Operacional e Recursos Humanos NÃO podem ver Corretor PJ
+      // Supervisor, Operacional e Recursos Humanos NÃO podem ver Corretor PJ (exceto Arthur Viecili que atua como Estágio)
       if (isCorretor && isPJ) {
         return false
       }
@@ -2438,7 +2439,7 @@ export default function TreinamentoPage() {
         "Recursos Humanos",
         "RH"
       ]
-      const permitida = funcoesPermitidas.some(f => f.toLowerCase() === roleNorm.toLowerCase())
+      const permitida = isPJActingAsEstagio(aluno) || funcoesPermitidas.some(f => f.toLowerCase() === roleNorm.toLowerCase())
       if (!permitida) return false
     }
 
@@ -2490,7 +2491,7 @@ export default function TreinamentoPage() {
       if (!podeVerCorretorPJ) {
         const regime = (u.regime_contratacao || "").toUpperCase().trim()
         const role = (u.funcao || "").trim()
-        if (role === "Corretor" && regime.includes("PJ")) {
+        if (!isPJActingAsEstagio(u) && role === "Corretor" && regime.includes("PJ")) {
           return false
         }
       }

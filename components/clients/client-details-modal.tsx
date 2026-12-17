@@ -37,7 +37,7 @@ import {
   X,
   Pencil
 } from "lucide-react"
-import { cn, withRetry } from "@/lib/utils"
+import { cn, withRetry, isPJActingAsEstagio } from "@/lib/utils"
 import { supabase } from "@/lib/supabase"
 import { translateOrgao } from "@/lib/orgaos-mapping"
 import { getContractTypeInfo } from "@/lib/contratos-mapping"
@@ -290,7 +290,7 @@ export function ClientDetailsModal({
   const [chamadoModalData, setChamadoModalData] = useState<any>(null)
   const [isNovaPropostaModalOpen, setIsNovaPropostaModalOpen] = useState(false)
   const [propostaModalData, setPropostaModalData] = useState<any>(null)
-  const isUserEstagio = Boolean(isEstagio || perfil?.role?.toLowerCase()?.includes('estag') || perfil?.funcao?.toLowerCase()?.includes('estag'))
+  const isUserEstagio = Boolean(isEstagio || isPJActingAsEstagio(perfil || user?.user_metadata) || perfil?.role?.toLowerCase()?.includes('estag') || perfil?.funcao?.toLowerCase()?.includes('estag'))
   const [isLoading, setIsLoading] = useState(false)
   const [showSensitiveData, setShowSensitiveData] = useState(false)
   const [client, setClient] = useState<ClientData | null>(null)

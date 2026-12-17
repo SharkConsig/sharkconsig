@@ -4,7 +4,7 @@ import Image from "next/image"
 import { useState, useEffect, useMemo, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Eye, History, FileText, Save, Loader2, Search, ChevronDown, UploadCloud, X, Copy, GitFork } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import { FichaPropostaModal } from "./ficha-proposta-modal"
 import { FilePreviewModal } from "./file-preview-modal"
 import { IntervencaoOperacionalModal } from "./intervencao-operacional-modal"
@@ -231,7 +231,7 @@ export function ProposalDetailsAccordion({ proposal, onRefresh: _onRefresh }: { 
 
     return false;
   };
-  const isPJ = (user?.regime_contratacao || "").trim().toUpperCase() === "PJ" || (user?.role || "").trim().toUpperCase() === "PJ" || (user as any)?.funcao?.trim()?.toUpperCase() === "PJ"
+  const isPJ = !isPJActingAsEstagio(user) && ((user?.regime_contratacao || "").trim().toUpperCase() === "PJ" || (user?.role || "").trim().toUpperCase() === "PJ" || (user as any)?.funcao?.trim()?.toUpperCase() === "PJ")
   
   const isFinancialEditor = isAdmin || isDeveloper || isOperational || ['Administrativo', 'Admin', 'Administrador'].includes(user?.role || '')
   

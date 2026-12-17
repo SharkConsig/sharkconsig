@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo } from "react"
 import Image from "next/image"
 import { toast } from "sonner"
 import { Header } from "@/components/layout/header"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import { supabase } from "@/lib/supabase"
 import { FilePreviewModal } from "@/components/propostas/file-preview-modal"
 import { 
@@ -1003,7 +1003,8 @@ export default function PDIPage() {
             const matchedPerfil = resolvePerfilInfo(d)
             const effectiveRegime = matchedPerfil?.regime_contratacao || d.regime_contratacao
             const effectiveRole = matchedPerfil?.funcao || d.funcao
-            const isPJ = isPJCollaborator(effectiveRegime, effectiveRole, d.cnpj, d.preferencia_incentivos)
+            const isArthurEstagio = isPJActingAsEstagio(matchedPerfil || d)
+            const isPJ = !isArthurEstagio && isPJCollaborator(effectiveRegime, effectiveRole, d.cnpj, d.preferencia_incentivos)
             const excludedPDI = isExcludedFromPDI(d.nome, effectiveRole)
             return active && !inactiveInPerfis && !isPJ && !excludedPDI
           })
@@ -1021,7 +1022,7 @@ export default function PDIPage() {
             }
 
             // Prioriza o regime cadastrado em Usuários (perfis), depois hr_colaboradores e fallback pela função
-            const rawRegime = matchedPerfil?.regime_contratacao || d.regime_contratacao || metaEmpType
+            const rawRegime = isPJActingAsEstagio(matchedPerfil || d) ? "Estágio" : (matchedPerfil?.regime_contratacao || d.regime_contratacao || metaEmpType)
             const parsedEmpType = normalizeEmploymentType(rawRegime, effectiveRole)
 
             const emailKey = (d.email || "").toLowerCase().trim()
@@ -1575,8 +1576,8 @@ Registrado no SharkConsig CRM - Módulo PDI`
       // Regra 1: Somente colaboradores Ativos
       if (!isActiveCollaborator(c.status)) return false
 
-      // Regra 2: Módulo exclusivo para CLT e Estágio (remover PJ) e cargos/perfis excluídos do PDI
-      if (isPJCollaborator(c.employmentType, c.role, c.cnpj)) return false
+      // Regra 2: Módulo exclusivo para CLT e Estágio (remover PJ, exceto Arthur Viecili) e cargos/perfis excluídos do PDI
+      if (!isPJActingAsEstagio({ nome: c.name, email: c.email }) && isPJCollaborator(c.employmentType, c.role, c.cnpj)) return false
       if (isExcludedFromPDI(c.name, c.role)) return false
 
       const matchSearch = 

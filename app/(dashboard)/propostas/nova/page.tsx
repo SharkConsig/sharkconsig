@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Header } from "@/components/layout/header"
 import { supabase } from "@/lib/supabase"
 import { toast } from "sonner"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import { 
   ChevronLeft, 
   ChevronDown,
@@ -68,7 +68,7 @@ export function NewProposalForm({
   onSuccessModal
 }: NewProposalFormProps = {}) {
   const { user, isCorretor, perfil, isEstagio, isMonitoramento } = useAuth()
-  const isPJ = (perfil?.regime_contratacao || "").trim().toUpperCase() === "PJ" || (perfil?.role || "").trim().toUpperCase() === "PJ" || (perfil as any)?.funcao?.trim()?.toUpperCase() === "PJ"
+  const isPJ = !isPJActingAsEstagio(perfil || user?.user_metadata) && ((perfil?.regime_contratacao || "").trim().toUpperCase() === "PJ" || (perfil?.role || "").trim().toUpperCase() === "PJ" || (perfil as any)?.funcao?.trim()?.toUpperCase() === "PJ")
   const roleLower = perfil?.role?.toLowerCase() || ""
   const canEditPreFilled = ["operacional", "monitoramento", "administrador", "desenvolvedor", "admin"].includes(roleLower)
   const router = useRouter()
@@ -358,13 +358,14 @@ export function NewProposalForm({
               .filter((u: { id: string; nome: string; funcao?: string; status?: string; padrinho_id?: string }) => {
                 const funcao = (u.funcao || '').toLowerCase();
                 const status = (u.status || '').toUpperCase();
+                const isArthurEstagio = isPJActingAsEstagio(u);
                 
                 // If user is a Corretor, they can only collaborate with Estagiários assigned to them (padrinho)
                 if (isCorretor && perfil?.id) {
-                  return targetRoles.includes(funcao) && status === 'ATIVO' && u.padrinho_id === perfil.id;
+                  return (targetRoles.includes(funcao) || isArthurEstagio) && status === 'ATIVO' && u.padrinho_id === perfil.id;
                 }
                 
-                return targetRoles.includes(funcao) && status === 'ATIVO';
+                return (targetRoles.includes(funcao) || isArthurEstagio) && status === 'ATIVO';
               })
               .map((u: { id: string; nome: string }) => ({ id: u.id, nome: u.nome }))
             setDbEstagiarios(filtered)
@@ -433,7 +434,7 @@ export function NewProposalForm({
                   const userData = await resUser.json()
                   const funcao = (userData.funcao || '').toLowerCase()
                   const status = (userData.status || '').toUpperCase()
-                  if ((funcao === 'estágio' || funcao === 'estagio') && status === 'ATIVO') {
+                  if ((funcao === 'estágio' || funcao === 'estagio' || isPJActingAsEstagio(userData)) && status === 'ATIVO') {
                     setFormData(prev => ({
                       ...prev,
                       estagiario_colaborador_id: userData.id,

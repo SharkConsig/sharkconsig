@@ -6,7 +6,7 @@ import { supabase } from "@/lib/supabase"
 import { Header } from "@/components/layout/header"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { cn } from "@/lib/utils"
+import { cn, isPJActingAsEstagio } from "@/lib/utils"
 import { 
   Search, 
   ChevronDown, 
@@ -78,7 +78,7 @@ export default function TabelasRegrasPage() {
   const roleUpper = (perfil?.role || '').toUpperCase().trim()
   const funcaoUpper = ((perfil as any)?.funcao || '').toUpperCase().trim()
 
-  const isPJ = regimeUpper === 'PJ' || roleUpper === 'PJ' || funcaoUpper === 'PJ'
+  const isPJ = !isPJActingAsEstagio(perfil || user?.user_metadata) && (regimeUpper === 'PJ' || roleUpper === 'PJ' || funcaoUpper === 'PJ')
   const isAdminOrDev = roleUpper === 'ADMINISTRADOR' || roleUpper === 'DESENVOLVEDOR' || isAdmin
 
   useEffect(() => {

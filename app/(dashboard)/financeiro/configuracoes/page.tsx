@@ -49,7 +49,7 @@ import { useAuth } from "@/context/auth-context"
 import { toast } from "sonner"
 import { format } from "date-fns"
 import { ptBR } from "date-fns/locale"
-import { cn, withRetry } from "@/lib/utils"
+import { cn, withRetry, isPJActingAsEstagio } from "@/lib/utils"
 
 interface GenericConfig {
   id: string
@@ -313,6 +313,7 @@ export default function FinancialSettingsPage() {
 
   const corretoresPJAtivos = useMemo(() => {
     return systemUsers.filter(u => {
+      if (isPJActingAsEstagio(u)) return false
       const regimeLower = (u.regime_contratacao || "").trim().toLowerCase()
       const funcaoLower = (u.funcao || "").trim().toLowerCase()
       const isPJ = regimeLower === 'pj' || funcaoLower === 'pj'

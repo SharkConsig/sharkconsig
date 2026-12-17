@@ -30,7 +30,7 @@ import {
   Trash2
 } from "lucide-react"
 import { format } from "date-fns"
-import { cn, formatName, formatShortName } from "@/lib/utils"
+import { cn, formatName, formatShortName, isPJActingAsEstagio } from "@/lib/utils"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
 import {
@@ -290,13 +290,16 @@ export function AdminDashboard({
   const isOnlyAdmin = userRole === 'administrador' || userRole === 'admin' || userRole === 'desenvolvedor' || userRole === 'developer' || userFuncao === 'administrador' || userFuncao === 'desenvolvedor';
   const showGoalsEvolutionCard = (isOnlyAdmin || Boolean(onOpenTeamGoalsModal)) && !onlyPropostasComerciais && !onlyFinanceiro;
   const canViewPJRanking = isOnlyAdmin || userRole === 'operacional';
-  const isEstagio = userRole === 'estágio' || userRole === 'estagio';
+  const isArthurEstagio = isPJActingAsEstagio(perfil);
+  const isEstagio = isArthurEstagio || userRole === 'estágio' || userRole === 'estagio';
   const isCorretor = userRole === 'corretor';
-  const isCorretorPJ = (perfil as any)?.regime_contratacao?.trim().toLowerCase() === 'pj' || 
+  const isCorretorPJ = !isArthurEstagio && (
+                       (perfil as any)?.regime_contratacao?.trim().toLowerCase() === 'pj' || 
                        (perfil as any)?.funcao?.trim().toLowerCase() === 'pj' || 
                        userRole === 'pj' ||
                        perfil?.id === '77af8a7b-7cc2-43dd-b24d-b8a1e92c4639' ||
-                       filterUserId === '77af8a7b-7cc2-43dd-b24d-b8a1e92c4639';
+                       filterUserId === '77af8a7b-7cc2-43dd-b24d-b8a1e92c4639'
+  );
   
   // Show only for Administrator, Supervisor, Operational and Monitoring. Estagiário and Corretores cannot see it.
   const showPartnership = !isEstagio && !isCorretor && (
@@ -1659,7 +1662,7 @@ export function AdminDashboard({
           const regime = (u.regime_contratacao || "").trim().toLowerCase()
           const func = (u.funcao || "").trim().toLowerCase()
           const role = (u.role || "").trim().toLowerCase()
-          if (func === 'desenvolvedor' || func === 'developer') return
+          if (func === 'desenvolvedor' || func === 'developer' || isPJActingAsEstagio(u)) return
           if (regime === 'pj' || func === 'pj' || role === 'pj' || func.includes('corretor pj') || role.includes('corretor pj')) {
             pjs.add(u.id)
           }
@@ -2329,7 +2332,8 @@ export function AdminDashboard({
     const numericValOp = parseNumericVal(rawOpVal)
 
     // Only apply PJ percentage reduction when viewing as Administrator / Company (!isCorretorPJ) and proposal is from a PJ broker
-    const isProposalFromPJ = !isCorretorPJ && (
+    const isProposalArthurEstagio = isPJActingAsEstagio(p.nome_corretor || p.corretor || p.estagiario_colaborador_nome)
+    const isProposalFromPJ = !isCorretorPJ && !isProposalArthurEstagio && (
       (p.corretor_id && pjBrokerIds.has(p.corretor_id)) ||
       (p.corretor_regime && String(p.corretor_regime).toUpperCase() === 'PJ') ||
       (p.estagiario_colaborador_id && pjBrokerIds.has(p.estagiario_colaborador_id))
@@ -6680,7 +6684,7 @@ export function AdminDashboard({
                 >
                   Bancos
                 </button>
-                {!((perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || perfil?.role?.toLowerCase() === 'pj' || (!!filterUserId && onlyFinanceiro)) && (
+                {!(!isPJActingAsEstagio(perfil) && ((perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || perfil?.role?.toLowerCase() === 'pj') || (!!filterUserId && onlyFinanceiro)) && (
                   <button
                     onClick={() => setAnalysisTab('comercial')}
                     className={cn(

@@ -38,7 +38,7 @@ import {
 } from "lucide-react"
 
 import { useAuth } from "@/context/auth-context"
-import { cn, withRetry, formatName } from "@/lib/utils"
+import { cn, withRetry, formatName, isPJActingAsEstagio } from "@/lib/utils"
 import { motion, AnimatePresence } from "motion/react"
 import { supabase, isSupabaseConfigured } from "@/lib/supabase"
 import { resolveProposalInterventionSplit } from "@/lib/intervencao-split"
@@ -763,8 +763,9 @@ export default function DashboardPage() {
   const isUserOperacional = userRoleNormalized === 'operacional' || userRoleNormalized === 'administrativo'
   const isUserAdmin = isAdmin || userRoleNormalized === 'administrador' || userRoleNormalized === 'admin' || userRoleNormalized === 'desenvolvedor' || (perfil?.funcao || "").trim().toLowerCase() === 'administrador'
   const isSupervisor = perfil?.role === 'Supervisor' || (perfil?.role || '').toLowerCase().includes('supervisor') || (perfil?.funcao || '').toLowerCase().includes('supervisor') || perfil?.role === 'Operacional' || perfil?.role === 'Administrativo' || perfil?.role === 'Administrador' || perfil?.role === 'Desenvolvedor' || perfil?.role === 'Monitoramento' || perfil?.role === 'MONITORAMENTO' || isAdmin || isDeveloper
-  const isEstagio = perfil?.role?.toLowerCase() === 'estágio' || perfil?.role?.toLowerCase() === 'estagio'
-  const isPJ = (perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || perfil?.role?.toLowerCase() === 'pj' || perfil?.id === '77af8a7b-7cc2-43dd-b24d-b8a1e92c4639'
+  const isArthurEstagio = isPJActingAsEstagio(perfil || user?.user_metadata)
+  const isEstagio = isArthurEstagio || perfil?.role?.toLowerCase() === 'estágio' || perfil?.role?.toLowerCase() === 'estagio'
+  const isPJ = !isArthurEstagio && ((perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj' || perfil?.role?.toLowerCase() === 'pj' || perfil?.id === '77af8a7b-7cc2-43dd-b24d-b8a1e92c4639')
   const { isCollapsed } = useSidebar()
   const [mounted, setMounted] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
@@ -1304,22 +1305,22 @@ export default function DashboardPage() {
                 const regime = (u.regime_contratacao || "").trim().toLowerCase()
                 const func = (u.funcao || "").trim().toLowerCase()
                 const role = (u.role || "").trim().toLowerCase()
-                const isPJ = regime === 'pj' || regime.includes('pj') || func === 'pj' || func.includes('pj') || role === 'pj' || role.includes('pj')
+                const isPJ = !isPJActingAsEstagio(u) && (regime === 'pj' || regime.includes('pj') || func === 'pj' || func.includes('pj') || role === 'pj' || role.includes('pj'))
                 const isAllowedFuncao = ['corretor', 'supervisor', 'estágio', 'estagio', 'processo seletivo', 'gerente', 'administrador', 'admin', 'desenvolvedor', 'operacional', 'administrativo', 'monitoramento'].includes(func) || func.includes('supervisor') || isUserAdminRole(u)
                 return (isAllowedFuncao || isPJ) && u.status?.toUpperCase() !== 'INATIVO'
               })
             : isUserMonitoramento
             ? allUsers.filter((u: User) => {
-                const isPJ = (u.regime_contratacao || "").trim().toLowerCase() === 'pj' || (u.funcao || "").trim().toLowerCase() === 'pj'
+                const isPJ = !isPJActingAsEstagio(u) && ((u.regime_contratacao || "").trim().toLowerCase() === 'pj' || (u.funcao || "").trim().toLowerCase() === 'pj')
                 if (isPJ) return false
                 if (isUserAdminRole(u)) return false
                 if (u.id === perfil?.id) return true
                 const func = (u.funcao || "").trim().toLowerCase()
-                return ['corretor', 'estágio', 'estagio', 'processo seletivo'].includes(func) && u.status?.toUpperCase() !== 'INATIVO'
+                return (isPJActingAsEstagio(u) || ['corretor', 'estágio', 'estagio', 'processo seletivo'].includes(func)) && u.status?.toUpperCase() !== 'INATIVO'
               })
             : allUsers.filter((u: User) => {
-                const isPJ = (u.regime_contratacao || "").trim().toLowerCase() === 'pj' || (u.funcao || "").trim().toLowerCase() === 'pj'
-                // Corretores PJ não contabilizam para a equipe do supervisor
+                const isPJ = !isPJActingAsEstagio(u) && ((u.regime_contratacao || "").trim().toLowerCase() === 'pj' || (u.funcao || "").trim().toLowerCase() === 'pj')
+                // Corretores PJ não contabilizam para a equipe do supervisor (exceto Arthur Viecili que atua como Estágio)
                 if (isPJ) return false
                 // Administrador NÃO conta para a meta do supervisor
                 if (isUserAdminRole(u)) return false
@@ -1471,7 +1472,7 @@ export default function DashboardPage() {
 
         // Helper to check for PJ regime or funcao
         const checkUserPJ = (u?: User | null) => {
-          if (!u) return false;
+          if (!u || isPJActingAsEstagio(u)) return false;
           const regime = (u.regime_contratacao || "").trim().toLowerCase();
           const func = (u.funcao || "").trim().toLowerCase();
           const role = (u.role || "").trim().toLowerCase();
@@ -1621,6 +1622,7 @@ export default function DashboardPage() {
           const hasInternBeneficiary = beneficiaryIds.some((id) => {
             const u = allUsersByIdMap.get(id)
             if (!u) return false
+            if (isPJActingAsEstagio(u)) return true
             const uRegime = (u.regime_contratacao || "").trim().toLowerCase()
             const uFunc = (u.funcao || "").trim().toLowerCase()
             if (uRegime === 'clt' || uRegime.includes('clt')) return false
@@ -1944,6 +1946,7 @@ export default function DashboardPage() {
 
         // Helper to check for PJ regime or funcao
         const isUserPJ = (u: User) => {
+          if (isPJActingAsEstagio(u)) return false;
           const regime = (u.regime_contratacao || "").trim().toLowerCase();
           const func = (u.funcao || "").trim().toLowerCase();
           const role = (u.role || "").trim().toLowerCase();
@@ -1954,6 +1957,7 @@ export default function DashboardPage() {
 
         // Helper to check for Intern regime or funcao
         const isUserEstagio = (u: User) => {
+          if (isPJActingAsEstagio(u)) return true;
           const func = (u.funcao || "").trim().toLowerCase();
           const regime = (u.regime_contratacao || "").trim().toLowerCase();
           if (func === 'desenvolvedor' || func === 'developer') return false;
@@ -2938,7 +2942,7 @@ export default function DashboardPage() {
       "PÓS-VENDA REALIZADA"
     ]
 
-    const isPJUser = (perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj'
+    const isPJUser = !isPJActingAsEstagio(perfil || user?.user_metadata) && ((perfil?.regime_contratacao || "").trim().toLowerCase() === 'pj' || (perfil?.funcao || "").trim().toLowerCase() === 'pj')
 
     return userProposals
       .filter(p => {
@@ -3720,47 +3724,6 @@ export default function DashboardPage() {
       <Header title="DASHBOARD" />
       
       <div className="relative flex-1 flex flex-col">
-        {((isUserAdmin || isAdmin || isDeveloper) || isSupervisor) && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none select-none absolute inset-x-0 top-0 h-[430px] lg:h-[470px] overflow-hidden z-0"
-          >
-            <img
-              src="/images/christmas-hero-banner-meta.jpg"
-              alt=""
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover object-[center_52%]"
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#F8FAFC]/95 via-[#F8FAFC]/68 via-32% to-transparent to-52%" />
-            <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#F8FAFC] via-[#F8FAFC]/80 to-transparent" />
-          </div>
-        )}
-
-        {(!isUserAdmin && !isAdmin && !isDeveloper && !isSupervisor) && (
-          <div
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none select-none absolute inset-x-0 top-0 overflow-hidden z-0 bg-[#F8FAFC]",
-              isPJ
-                ? "h-[300px] lg:h-[338px]"
-                : "h-[270px] lg:h-[296px]"
-            )}
-          >
-            <img
-              src="/images/christmas-hero-banner-meta.jpg"
-              alt=""
-              referrerPolicy="no-referrer"
-              className={cn(
-                "absolute right-0 top-0 h-full object-cover opacity-35 sm:opacity-75 md:opacity-100 [mask-image:linear-gradient(to_right,transparent_0%,black_28%,black_100%)]",
-                isPJ
-                  ? "w-full md:w-[88%] object-[center_46%]"
-                  : "w-full md:w-[80%] object-[center_45%]"
-              )}
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#F8FAFC]/95 via-[#F8FAFC]/68 via-32% to-transparent to-52%" />
-            <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#F8FAFC] via-[#F8FAFC]/80 to-transparent" />
-          </div>
-        )}
 
         <div className={cn(
           "relative z-10 p-4 lg:p-8 space-y-8 mx-auto w-full pb-20 transition-all duration-300",

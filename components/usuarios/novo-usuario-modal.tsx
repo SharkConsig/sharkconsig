@@ -18,7 +18,7 @@ import {
   SelectTrigger, 
   SelectValue 
 } from "@/components/ui/select"
-import { Lock, Camera, Pencil, Loader2, Eye, EyeOff, X, Move, Users } from "lucide-react"
+import { Lock, Camera, Pencil, Loader2, Eye, EyeOff, X, Move, Users, Calendar, Clock } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import Image from "next/image"
 import { useState, useEffect, useRef } from "react"
@@ -36,8 +36,22 @@ interface UsuarioData {
   regime_contratacao?: string
   avatar_url?: string
   foto_campanha_url?: string
+  foto_campanha_agendada_url?: string
+  foto_campanha_agendada_at?: string
   foto_proposta_url?: string
   supervisor_id?: string
+}
+
+const formatIsoToLocalScheduleInputs = (iso?: string | null): { date: string; time: string } => {
+  if (!iso) return { date: "", time: "" }
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return { date: "", time: "" }
+  const yyyy = d.getFullYear()
+  const mm = String(d.getMonth() + 1).padStart(2, "0")
+  const dd = String(d.getDate()).padStart(2, "0")
+  const hh = String(d.getHours()).padStart(2, "0")
+  const min = String(d.getMinutes()).padStart(2, "0")
+  return { date: `${yyyy}-${mm}-${dd}`, time: `${hh}:${min}` }
 }
 
 interface NovoUsuarioModalProps {
@@ -95,6 +109,12 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
   const [campaignTargetRegimes, setCampaignTargetRegimes] = useState<string[]>([])
   const [campaignTargetFuncoes, setCampaignTargetFuncoes] = useState<string[]>([])
   const [includeDevPj, setIncludeDevPj] = useState(true)
+  const [scheduleCampaignEnabled, setScheduleCampaignEnabled] = useState(false)
+  const [campaignScheduledDate, setCampaignScheduledDate] = useState("")
+  const [campaignScheduledTime, setCampaignScheduledTime] = useState("")
+  const [scheduledCampanhaUrl, setScheduledCampanhaUrl] = useState<string | null>(null)
+  const [existingActiveCampanhaUrl, setExistingActiveCampanhaUrl] = useState<string | null>(null)
+  const [cancelExistingSchedule, setCancelExistingSchedule] = useState(false)
   const campanhaContainerRef = useRef<HTMLDivElement | null>(null)
 
   // Proposal Photo State
@@ -274,14 +294,33 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
       setOriginalAvatarSrc(usuario.avatar_url || null)
       setCropAvatar({ x: 0.5, y: 0.5 })
 
-      setPreviewCampanhaUrl(usuario.foto_campanha_url || null)
-      setOriginalCampanhaSrc(usuario.foto_campanha_url || null)
+      const hasFutureSchedule = Boolean(
+        usuario.foto_campanha_agendada_url &&
+        usuario.foto_campanha_agendada_at &&
+        new Date(usuario.foto_campanha_agendada_at).getTime() > Date.now()
+      )
+      setExistingActiveCampanhaUrl(usuario.foto_campanha_url || null)
+      setPreviewCampanhaUrl(usuario.foto_campanha_url || (hasFutureSchedule ? (usuario.foto_campanha_agendada_url || null) : null))
+      setOriginalCampanhaSrc(usuario.foto_campanha_url || (hasFutureSchedule ? (usuario.foto_campanha_agendada_url || null) : null))
       setCropCampanha({ x: 0.5, y: 0.5 })
       setApplyCampaignToAll(false)
       setCampaignTargetMode("todos")
       setCampaignTargetRegimes([])
       setCampaignTargetFuncoes([])
       setIncludeDevPj(true)
+      setCancelExistingSchedule(false)
+      if (hasFutureSchedule) {
+        const localSched = formatIsoToLocalScheduleInputs(usuario.foto_campanha_agendada_at)
+        setScheduledCampanhaUrl(usuario.foto_campanha_agendada_url || null)
+        setScheduleCampaignEnabled(Boolean(localSched.date && localSched.time))
+        setCampaignScheduledDate(localSched.date)
+        setCampaignScheduledTime(localSched.time)
+      } else {
+        setScheduledCampanhaUrl(null)
+        setScheduleCampaignEnabled(false)
+        setCampaignScheduledDate("")
+        setCampaignScheduledTime("")
+      }
 
       setPreviewPropostaUrl(usuario.foto_proposta_url || null)
       setOriginalPropostaSrc(usuario.foto_proposta_url || null)
@@ -312,6 +351,12 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
       setCampaignTargetRegimes([])
       setCampaignTargetFuncoes([])
       setIncludeDevPj(true)
+      setExistingActiveCampanhaUrl(null)
+      setScheduledCampanhaUrl(null)
+      setScheduleCampaignEnabled(false)
+      setCampaignScheduledDate("")
+      setCampaignScheduledTime("")
+      setCancelExistingSchedule(false)
 
       setPreviewPropostaUrl(null)
       setSelectedPropostaFile(null)
@@ -411,6 +456,14 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
     setPreviewCampanhaUrl(null)
     setOriginalCampanhaSrc(null)
     setCropCampanha({ x: 0.5, y: 0.5 })
+    setExistingActiveCampanhaUrl(null)
+    setScheduledCampanhaUrl(null)
+    setScheduleCampaignEnabled(false)
+    setCampaignScheduledDate("")
+    setCampaignScheduledTime("")
+    if (usuario?.foto_campanha_agendada_at) {
+      setCancelExistingSchedule(true)
+    }
     setApplyCampaignToAll(false)
     setCampaignTargetMode("todos")
     setCampaignTargetRegimes([])
@@ -557,9 +610,28 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
       return
     }
 
+    let scheduledAtIso: string | null = null
+    if (scheduleCampaignEnabled) {
+      if (!selectedCampanhaFile && !previewCampanhaUrl && !scheduledCampanhaUrl) {
+        toast.error("Selecione uma Foto Campanha para agendar a publicação")
+        return
+      }
+      if (!campaignScheduledDate || !campaignScheduledTime) {
+        toast.error("Informe a data e o horário para agendar a Foto Campanha")
+        return
+      }
+      const scheduledLocal = new Date(`${campaignScheduledDate}T${campaignScheduledTime}:00`)
+      if (Number.isNaN(scheduledLocal.getTime()) || scheduledLocal.getTime() <= Date.now()) {
+        toast.error("Selecione uma data e horário futuros para agendar a Foto Campanha")
+        return
+      }
+      scheduledAtIso = scheduledLocal.toISOString()
+    }
+
     setIsLoading(true)
     let finalAvatarUrl = selectedFile ? formData.avatar_url : (previewUrl ? formData.avatar_url : "")
     let finalFotoCampanhaUrl = selectedCampanhaFile ? formData.foto_campanha_url : (previewCampanhaUrl ? formData.foto_campanha_url : "")
+    let finalScheduledCampanhaUrl = ""
     let finalFotoPropostaUrl = selectedPropostaFile ? formData.foto_proposta_url : (previewPropostaUrl ? formData.foto_proposta_url : "")
 
     try {
@@ -576,13 +648,22 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
 
       if (selectedCampanhaFile) {
         try {
-          finalFotoCampanhaUrl = await uploadFotoCampanha(selectedCampanhaFile, formData.username)
+          const uploadedUrl = await uploadFotoCampanha(selectedCampanhaFile, formData.username)
+          if (scheduleCampaignEnabled && scheduledAtIso) {
+            finalScheduledCampanhaUrl = uploadedUrl
+            finalFotoCampanhaUrl = existingActiveCampanhaUrl || ""
+          } else {
+            finalFotoCampanhaUrl = uploadedUrl
+          }
         } catch (uploadCampanhaErr: unknown) {
           const msg = uploadCampanhaErr instanceof Error ? uploadCampanhaErr.message : "Erro desconhecido";
           toast.error(`Erro no upload da foto de campanha: ${msg}`)
           setIsLoading(false)
           return
         }
+      } else if (scheduleCampaignEnabled && scheduledAtIso) {
+        finalScheduledCampanhaUrl = scheduledCampanhaUrl || previewCampanhaUrl || formData.foto_campanha_url || ""
+        finalFotoCampanhaUrl = existingActiveCampanhaUrl || ""
       }
 
       if (selectedPropostaFile) {
@@ -609,7 +690,10 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
       const finalSupervisorId = isNenhum ? null : (selectedSup ? selectedSup.id : formData.supervisor_id)
       const finalSupervisorNome = isNenhum ? "Nenhum" : (selectedSup ? selectedSup.nome : "Nenhum")
 
-      const shouldReplicateCampaign = Boolean(applyCampaignToAll && finalFotoCampanhaUrl)
+      const campaignUrlForReplication = (scheduleCampaignEnabled && scheduledAtIso)
+        ? finalScheduledCampanhaUrl
+        : finalFotoCampanhaUrl
+      const shouldReplicateCampaign = Boolean(applyCampaignToAll && campaignUrlForReplication)
       const replicateFuncoes =
         shouldReplicateCampaign && campaignTargetMode === "filtro"
           ? campaignTargetFuncoes
@@ -628,12 +712,17 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
             !campaignTargetRegimes.includes("PJ") &&
             includeDevPj))
 
+      const shouldCancelSchedule = !scheduleCampaignEnabled && (cancelExistingSchedule || Boolean(usuario?.foto_campanha_agendada_at))
+
       const payload = isEdit 
         ? { 
             ...formData, 
             id: usuario.id, 
             avatar_url: finalAvatarUrl, 
             foto_campanha_url: finalFotoCampanhaUrl,
+            foto_campanha_agendada_url: scheduledAtIso ? finalScheduledCampanhaUrl : "",
+            foto_campanha_agendada_at: scheduledAtIso || "",
+            cancelar_agendamento_campanha: shouldCancelSchedule,
             foto_proposta_url: finalFotoPropostaUrl,
             password: formData.senha || undefined,
             supervisor_id: finalSupervisorId,
@@ -646,7 +735,9 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
         : { 
             ...formData, 
             avatar_url: finalAvatarUrl, 
-            foto_campanha_url: finalFotoCampanhaUrl, 
+            foto_campanha_url: finalFotoCampanhaUrl,
+            foto_campanha_agendada_url: scheduledAtIso ? finalScheduledCampanhaUrl : "",
+            foto_campanha_agendada_at: scheduledAtIso || "",
             foto_proposta_url: finalFotoPropostaUrl, 
             supervisor_id: finalSupervisorId,
             supervisor_nome: finalSupervisorNome,
@@ -669,7 +760,16 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
       }
 
       const replicatedCount = Number(result.campaignReplicatedCount) || 0
-      if (replicatedCount > 0) {
+      const scheduledOthersCount = Number(result.campaignScheduledCount) || 0
+      if (result.campaignScheduledAt) {
+        const { date: dStr, time: tStr } = formatIsoToLocalScheduleInputs(result.campaignScheduledAt)
+        const formattedDateTime = dStr && tStr ? `${dStr.split('-').reverse().join('/')} às ${tStr}` : ""
+        toast.success(
+          scheduledOthersCount > 0
+            ? `Foto Campanha agendada para ${formattedDateTime} para este e mais ${scheduledOthersCount} usuário(s) ativo(s)! A foto atual será mantida até o horário programado.`
+            : `Foto Campanha agendada para ${formattedDateTime}! A foto atual será mantida até o horário programado.`
+        )
+      } else if (replicatedCount > 0) {
         toast.success(
           `${isEdit ? "Usuário atualizado" : "Usuário criado"} e Foto Campanha aplicada para mais ${replicatedCount} usuário(s) ativo(s)!`
         )
@@ -677,7 +777,7 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
         toast.success(isEdit ? "Usuário atualizado com sucesso!" : "Usuário criado com sucesso!")
       }
       
-      if (currentUser && ((isEdit && usuario && usuario.id === currentUser.id) || replicatedCount > 0)) {
+      if (currentUser && ((isEdit && usuario && usuario.id === currentUser.id) || replicatedCount > 0 || scheduledOthersCount > 0)) {
         try {
           await refreshPerfil()
         } catch (refreshErr) {
@@ -705,6 +805,12 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
       setApplyCampaignToAll(false)
       setCampaignTargetMode("todos")
       setCampaignTargetFuncoes([])
+      setScheduleCampaignEnabled(false)
+      setCampaignScheduledDate("")
+      setCampaignScheduledTime("")
+      setScheduledCampanhaUrl(null)
+      setExistingActiveCampanhaUrl(null)
+      setCancelExistingSchedule(false)
       setSelectedPropostaFile(null)
       setPreviewPropostaUrl(null)
       onClose()
@@ -1036,8 +1142,126 @@ export function NovoUsuarioModal({ isOpen, onClose, usuario }: NovoUsuarioModalP
                     Selecionar Foto
                   </Button>
 
-                  {previewCampanhaUrl && (
+                  {(previewCampanhaUrl || scheduledCampanhaUrl) && (
                     <div className="w-full mt-2.5 space-y-2">
+                      {/* Agendamento de Publicação da Foto Campanha */}
+                      <div className="p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 space-y-2">
+                        <label className="flex items-start gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={scheduleCampaignEnabled}
+                            onChange={(e) => {
+                              const checked = e.target.checked
+                              setScheduleCampaignEnabled(checked)
+                              if (checked) {
+                                setCancelExistingSchedule(false)
+                                if (!campaignScheduledDate) {
+                                  setCampaignScheduledDate(new Date().toLocaleDateString('en-CA'))
+                                }
+                                if (!campaignScheduledTime) {
+                                  setCampaignScheduledTime("09:00")
+                                }
+                              } else {
+                                setCampaignScheduledDate("")
+                                setCampaignScheduledTime("")
+                                if (usuario?.foto_campanha_agendada_at) {
+                                  setCancelExistingSchedule(true)
+                                }
+                              }
+                            }}
+                            className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-[#1C2643] focus:ring-[#1C2643] cursor-pointer shrink-0"
+                          />
+                          <span className="text-[10px] font-bold text-slate-700 leading-tight flex items-center gap-1">
+                            <Calendar className="w-3 h-3 text-amber-500 shrink-0" />
+                            Agendar publicação da foto
+                          </span>
+                        </label>
+
+                        {scheduledCampanhaUrl && !selectedCampanhaFile && !cancelExistingSchedule && (
+                          <div className="flex items-center gap-2 p-1.5 rounded-lg bg-amber-50/80 border border-amber-200/80">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={scheduledCampanhaUrl}
+                              alt="Foto agendada"
+                              className="w-9 h-7 rounded object-cover border border-amber-200 shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <span className="text-[8.5px] font-extrabold text-amber-800 uppercase block truncate">
+                                Nova foto agendada
+                              </span>
+                              {campaignScheduledDate && campaignScheduledTime && (
+                                <span className="text-[8.5px] font-semibold text-amber-700 block truncate">
+                                  {campaignScheduledDate.split('-').reverse().join('/')} às {campaignScheduledTime}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setScheduleCampaignEnabled(false)
+                                setCampaignScheduledDate("")
+                                setCampaignScheduledTime("")
+                                setScheduledCampanhaUrl(null)
+                                setCancelExistingSchedule(true)
+                                if (!existingActiveCampanhaUrl) {
+                                  setPreviewCampanhaUrl(null)
+                                  setOriginalCampanhaSrc(null)
+                                }
+                              }}
+                              title="Cancelar agendamento"
+                              className="text-rose-500 hover:text-rose-700 p-0.5 cursor-pointer shrink-0"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+
+                        {scheduleCampaignEnabled && (
+                          <div className="space-y-1.5 pt-1 border-t border-slate-200/70">
+                            <div className="space-y-1">
+                              <label className="text-[8.5px] font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                                <Calendar className="w-2.5 h-2.5 text-slate-400" />
+                                Data de Publicação
+                              </label>
+                              <input
+                                type="date"
+                                min={new Date().toLocaleDateString('en-CA')}
+                                value={campaignScheduledDate}
+                                onChange={(e) => {
+                                  const val = e.target.value
+                                  setCampaignScheduledDate(val)
+                                  if (val && !campaignScheduledTime) {
+                                    setCampaignScheduledTime("09:00")
+                                  }
+                                }}
+                                className="w-full h-[30px] px-2 bg-white border border-slate-200 rounded-lg text-[10px] font-bold text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#1C2643]"
+                              />
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="text-[8.5px] font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                                <Clock className="w-2.5 h-2.5 text-slate-400" />
+                                Horário
+                              </label>
+                              <input
+                                type="time"
+                                value={campaignScheduledTime}
+                                onChange={(e) => setCampaignScheduledTime(e.target.value)}
+                                className="w-full h-[30px] px-2 bg-white border border-slate-200 rounded-lg text-[10px] font-bold text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#1C2643]"
+                              />
+                            </div>
+
+                            <p className="text-[8.5px] font-semibold text-slate-500 leading-snug">
+                              {campaignScheduledDate && campaignScheduledTime
+                                ? existingActiveCampanhaUrl
+                                  ? `Foto atual mantida até ${campaignScheduledDate.split('-').reverse().join('/')} às ${campaignScheduledTime}.`
+                                  : `Será publicada em ${campaignScheduledDate.split('-').reverse().join('/')} às ${campaignScheduledTime}.`
+                                : "Escolha a data e horário para publicar a nova foto."}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
                       <label className="flex items-start gap-2 cursor-pointer select-none p-2 rounded-lg border border-slate-200/80 bg-slate-50/70 hover:bg-slate-100/70 transition-colors">
                         <input
                           type="checkbox"
