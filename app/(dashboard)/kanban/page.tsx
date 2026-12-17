@@ -1984,6 +1984,10 @@ export default function KanbanPage() {
   const stageDropdownRef = useRef<HTMLDivElement>(null)
   const [sortDropdownOpen, setSortDropdownOpen] = useState(false)
   const sortDropdownRef = useRef<HTMLDivElement>(null)
+  const [filterDateStart, setFilterDateStart] = useState<string>("")
+  const [filterDateEnd, setFilterDateEnd] = useState<string>("")
+  const [periodDropdownOpen, setPeriodDropdownOpen] = useState(false)
+  const periodDropdownRef = useRef<HTMLDivElement>(null)
   const [showIntelligenceDrawer, setShowIntelligenceDrawer] = useState(false)
 
   // Paginação progressiva por coluna (exibe 35 cards iniciais por coluna + "Mostrar mais" mantendo todos os totais íntegros)
@@ -2077,14 +2081,17 @@ export default function KanbanPage() {
       if (sortDropdownRef.current && !sortDropdownRef.current.contains(e.target as Node)) {
         setSortDropdownOpen(false)
       }
+      if (periodDropdownRef.current && !periodDropdownRef.current.contains(e.target as Node)) {
+        setPeriodDropdownOpen(false)
+      }
     }
-    if (collaboratorDropdownOpen || stageDropdownOpen || sortDropdownOpen) {
+    if (collaboratorDropdownOpen || stageDropdownOpen || sortDropdownOpen || periodDropdownOpen) {
       document.addEventListener("mousedown", handleClickOutside)
     }
     return () => {
       document.removeEventListener("mousedown", handleClickOutside)
     }
-  }, [collaboratorDropdownOpen, stageDropdownOpen, sortDropdownOpen])
+  }, [collaboratorDropdownOpen, stageDropdownOpen, sortDropdownOpen, periodDropdownOpen])
 
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -4330,7 +4337,8 @@ export default function KanbanPage() {
     const hasToolbarFilters =
       selectedCollaboratorIds.length > 0 ||
       listSearch.trim().length > 0 ||
-      (listFilterStages.length > 0 && !listFilterStages.includes("ALL"))
+      (listFilterStages.length > 0 && !listFilterStages.includes("ALL")) ||
+      Boolean(filterDateStart || filterDateEnd)
 
     const ticketsToExport = hasToolbarFilters
       ? filteredListSections.flatMap(sec => sec.displayTickets)
@@ -7677,6 +7685,88 @@ export default function KanbanPage() {
       })
     }
 
+    // Filtro por Período/Data (criados, movimentados ou interagidos no período)
+    if (filterDateStart || filterDateEnd) {
+      const parseLocalDateBound = (dateStr: string, isEnd: boolean): number | null => {
+        if (!dateStr) return null
+        const parts = dateStr.split("-").map(Number)
+        if (parts.length !== 3 || parts.some(isNaN)) return null
+        const [y, m, d] = parts
+        return isEnd
+          ? new Date(y, m - 1, d, 23, 59, 59, 999).getTime()
+          : new Date(y, m - 1, d, 0, 0, 0, 0).getTime()
+      }
+
+      const rawStartMs = parseLocalDateBound(filterDateStart, false)
+      const rawEndMs = parseLocalDateBound(filterDateEnd, true)
+      const startMs = rawStartMs !== null && rawEndMs !== null ? Math.min(rawStartMs, rawEndMs) : rawStartMs
+      const endMs = rawStartMs !== null && rawEndMs !== null ? Math.max(rawStartMs, rawEndMs) : rawEndMs
+
+      const parseTicketTimestamp = (raw?: string | null): number | null => {
+        if (!raw) return null
+        const str = String(raw).trim()
+        if (!str) return null
+
+        // YYYY-MM-DD (somente data -> meio-dia local para evitar deslocamento UTC)
+        if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+          const [y, m, d] = str.split("-").map(Number)
+          return new Date(y, m - 1, d, 12, 0, 0, 0).getTime()
+        }
+
+        // DD/MM/YYYY [às] [HH:mm]
+        const brMatch = str.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:.*?(\d{2}):(\d{2}))?/)
+        if (brMatch) {
+          const [, dd, mm, yyyy, hh, min] = brMatch
+          return new Date(Number(yyyy), Number(mm) - 1, Number(dd), Number(hh || 12), Number(min || 0), 0, 0).getTime()
+        }
+
+        const ts = new Date(str).getTime()
+        return isNaN(ts) ? null : ts
+      }
+
+      const isTsInPeriod = (raw?: string | null) => {
+        const ts = parseTicketTimestamp(raw)
+        if (ts === null) return false
+        if (startMs !== null && ts < startMs) return false
+        if (endMs !== null && ts > endMs) return false
+        return true
+      }
+
+      result = result.filter(t => {
+        if (isTsInPeriod(t.created_at) || isTsInPeriod(t.updated_at)) return true
+        if (t.proposta_info?.data_digitacao && isTsInPeriod(t.proposta_info.data_digitacao)) return true
+
+        if (Array.isArray(t.historico_movimentacoes) && t.historico_movimentacoes.some(m => isTsInPeriod(m?.data))) {
+          return true
+        }
+
+        const meta = getTicketMeta(t)
+        if (
+          isTsInPeriod(meta.reativado_em) ||
+          isTsInPeriod(meta.regua_ultima_execucao) ||
+          isTsInPeriod(meta.observacao_data) ||
+          isTsInPeriod(meta.acao_especial_atendido_em)
+        ) {
+          return true
+        }
+
+        if (Array.isArray(meta.observacoes_historico) && meta.observacoes_historico.some(o => isTsInPeriod(o?.data))) {
+          return true
+        }
+
+        if (Array.isArray(meta.historico_kanban) && meta.historico_kanban.some(m => isTsInPeriod(m?.data))) {
+          return true
+        }
+
+        const legacyMovs = (meta as any)?.historico_movimentacoes
+        if (Array.isArray(legacyMovs) && legacyMovs.some((m: any) => isTsInPeriod(m?.data))) {
+          return true
+        }
+
+        return false
+      })
+    }
+
     const q = listSearch.trim().toLowerCase()
     if (!q) return result
 
@@ -7809,7 +7899,7 @@ export default function KanbanPage() {
 
       return false
     })
-  }, [listSearch, selectedCollaboratorIds, usersList, cltCollaborators])
+  }, [listSearch, selectedCollaboratorIds, filterDateStart, filterDateEnd, usersList, cltCollaborators, getTicketMeta])
 
   // Seções sequenciais de etapas para o Modo Lista
   const listSections = useMemo(() => {
@@ -8966,6 +9056,165 @@ export default function KanbanPage() {
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Filtro por Período/Data */}
+            <div className="relative shrink-0" ref={periodDropdownRef}>
+              {(() => {
+                const hasPeriodFilter = Boolean(filterDateStart || filterDateEnd)
+                const formatShortBr = (dateStr: string) => {
+                  const parts = dateStr.split("-")
+                  return parts.length === 3 ? `${parts[2]}/${parts[1]}` : dateStr
+                }
+                const periodLabel = (() => {
+                  if (!filterDateStart && !filterDateEnd) return "Período"
+                  if (filterDateStart && filterDateEnd) {
+                    if (filterDateStart === filterDateEnd) return formatShortBr(filterDateStart)
+                    return `${formatShortBr(filterDateStart)} - ${formatShortBr(filterDateEnd)}`
+                  }
+                  if (filterDateStart) return `De ${formatShortBr(filterDateStart)}`
+                  return `Até ${formatShortBr(filterDateEnd)}`
+                })()
+
+                const applyPreset = (preset: "today" | "yesterday" | "7d" | "30d" | "thisMonth" | "lastMonth") => {
+                  const now = new Date()
+                  const toIsoDate = (d: Date) => {
+                    const y = d.getFullYear()
+                    const m = String(d.getMonth() + 1).padStart(2, "0")
+                    const day = String(d.getDate()).padStart(2, "0")
+                    return `${y}-${m}-${day}`
+                  }
+
+                  if (preset === "today") {
+                    const iso = toIsoDate(now)
+                    setFilterDateStart(iso)
+                    setFilterDateEnd(iso)
+                  } else if (preset === "yesterday") {
+                    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+                    const iso = toIsoDate(yest)
+                    setFilterDateStart(iso)
+                    setFilterDateEnd(iso)
+                  } else if (preset === "7d") {
+                    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
+                    setFilterDateStart(toIsoDate(start))
+                    setFilterDateEnd(toIsoDate(now))
+                  } else if (preset === "30d") {
+                    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29)
+                    setFilterDateStart(toIsoDate(start))
+                    setFilterDateEnd(toIsoDate(now))
+                  } else if (preset === "thisMonth") {
+                    const start = new Date(now.getFullYear(), now.getMonth(), 1)
+                    setFilterDateStart(toIsoDate(start))
+                    setFilterDateEnd(toIsoDate(now))
+                  } else if (preset === "lastMonth") {
+                    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+                    const end = new Date(now.getFullYear(), now.getMonth(), 0)
+                    setFilterDateStart(toIsoDate(start))
+                    setFilterDateEnd(toIsoDate(end))
+                  }
+                }
+
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPeriodDropdownOpen(prev => !prev)}
+                      className={cn(
+                        "h-8.5 px-3 rounded-lg text-xs font-semibold border flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap",
+                        hasPeriodFilter
+                          ? "bg-sky-50 border-sky-400 text-sky-900 shadow-2xs"
+                          : "bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700"
+                      )}
+                      title="Filtrar atendimentos criados, movimentados ou interagidos no período"
+                    >
+                      <CalendarIcon className={cn("w-3.5 h-3.5", hasPeriodFilter ? "text-sky-600" : "text-slate-500")} />
+                      <span className="truncate max-w-[140px] sm:max-w-[170px]">{periodLabel}</span>
+                      {hasPeriodFilter ? (
+                        <span
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setFilterDateStart("")
+                            setFilterDateEnd("")
+                          }}
+                          className="w-4 h-4 rounded-full bg-sky-200/70 hover:bg-sky-300 text-sky-800 flex items-center justify-center text-[10px] ml-0.5"
+                          title="Limpar filtro de período"
+                        >
+                          ×
+                        </span>
+                      ) : (
+                        <ChevronDown className={cn("w-3.5 h-3.5 text-slate-400 transition-transform", periodDropdownOpen && "rotate-180")} />
+                      )}
+                    </button>
+
+                    {periodDropdownOpen && (
+                      <div className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-76 max-w-[92vw] bg-white border border-slate-200 rounded-xl shadow-xl z-50 p-3 text-slate-900 text-xs animate-in fade-in-0 zoom-in-95 space-y-2.5">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                          <span className="font-bold text-[11px] text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                            <CalendarIcon className="w-3.5 h-3.5 text-slate-500" /> PERÍODO
+                          </span>
+                          {hasPeriodFilter && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFilterDateStart("")
+                                setFilterDateEnd("")
+                              }}
+                              className="text-[10.5px] font-semibold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
+                            >
+                              Limpar
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {[
+                            { id: "today", label: "Hoje" },
+                            { id: "yesterday", label: "Ontem" },
+                            { id: "7d", label: "Últimos 7 dias" },
+                            { id: "30d", label: "Últimos 30 dias" },
+                            { id: "thisMonth", label: "Este mês" },
+                            { id: "lastMonth", label: "Mês passado" }
+                          ].map(opt => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => applyPreset(opt.id as "today" | "yesterday" | "7d" | "30d" | "thisMonth" | "lastMonth")}
+                              className="px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold bg-slate-50 hover:bg-sky-50 hover:text-sky-900 border border-slate-200/80 hover:border-sky-300 transition-colors cursor-pointer"
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase block">Data inicial</label>
+                            <input
+                              type="date"
+                              value={filterDateStart}
+                              onChange={e => setFilterDateStart(e.target.value)}
+                              className="w-full h-8 px-2 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase block">Data final</label>
+                            <input
+                              type="date"
+                              value={filterDateEnd}
+                              onChange={e => setFilterDateEnd(e.target.value)}
+                              className="w-full h-8 px-2 text-xs bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white"
+                            />
+                          </div>
+                        </div>
+
+                        <p className="text-[10.5px] text-slate-500 leading-snug pt-0.5">
+                          Exibe atendimentos criados, movimentados ou interagidos dentro do período selecionado.
+                        </p>
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
             </div>
           </div>
 
